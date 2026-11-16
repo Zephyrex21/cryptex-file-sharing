@@ -1,6 +1,10 @@
 import mongoose from "mongoose";
 import { generateToken } from "../utils/token.js";
 
+// The owner's manage-key hash must never reach a client, whichever way a document
+// is serialised (res.json -> toJSON, toClientFile -> toObject).
+const dropSecrets = (_doc, ret) => { delete ret.manageKeyHash; return ret; };
+
 const fileSchema = new mongoose.Schema(
   {
     originalName: { type: String, required: true },
@@ -52,6 +56,10 @@ const fileSchema = new mongoose.Schema(
     encryptedMimeType:   { type: String, default: null },
     encryptedMimeTypeIV: { type: String, default: null },
 
+    // SHA-256 (hex) of the creator's manage key — see middleware/auth.js. Absent on
+    // items created before ownership existed (those stay open, as they always were).
+    manageKeyHash: { type: String, default: undefined },
+
     // ── Sharing ─────────────────────────────────────────────────────────────
     // sparse: true → unique index ignores existing docs where token is null/undefined
     shareToken: {
@@ -98,7 +106,7 @@ const fileSchema = new mongoose.Schema(
       index:   true,
     },
   },
-  { timestamps: true }
+  { timestamps: true, toJSON: { transform: dropSecrets }, toObject: { transform: dropSecrets } }
 );
 
 // The gallery always sorts newest-first — without this, every load sorts the

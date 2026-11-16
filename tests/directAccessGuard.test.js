@@ -62,9 +62,17 @@ describe("getSingleFile — direct-id access respects visibility/token/expiry", 
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
-  it("serves a private ENCRYPTED file by bare id — ciphertext, no gate needed", async () => {
-    File.findById.mockResolvedValue({ visibility: "private", encrypted: true, shareToken: "tok" });
+  it("403s a private ENCRYPTED file by bare id — the ciphertext needs its token too", async () => {
+    File.findById.mockResolvedValue({ visibility: "private", encrypted: true, shareToken: "tok", tokenExpiresAt: null });
     const req = { params: { id: "f1" }, headers: {}, query: {} };
+    const res = mockRes();
+    await getSingleFile(req, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it("serves a private ENCRYPTED file when its token is supplied", async () => {
+    File.findById.mockResolvedValue({ visibility: "private", encrypted: true, shareToken: "tok", tokenExpiresAt: null });
+    const req = { params: { id: "f1" }, headers: {}, query: { token: "tok" } };
     const res = mockRes();
     await getSingleFile(req, res);
     expect(res.status).toHaveBeenCalledWith(200);

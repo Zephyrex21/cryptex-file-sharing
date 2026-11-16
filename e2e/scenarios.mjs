@@ -1,4 +1,4 @@
-import { boot, db, mkFile, mkFolder, PROJECT } from "./harness.mjs";
+import { boot, db, mkFile, mkFolder, PROJECT, authModule } from "./harness.mjs";
 import fs from "fs";
 import path from "path";
 
@@ -381,7 +381,7 @@ await S.ev(`(()=>{
   if(!File.prototype.arrayBuffer) File.prototype.arrayBuffer=function(){return toAB(this)};
   const _f=window.fetch.bind(window);
   window.fetch=(u,i)=>{ window.__net.push({k:'fetch',url:String(u),h:JSON.stringify((i&&i.headers)||{}),b:dBody(i&&i.body)});
-    if(String(u).endsWith('/download')&&window.__cipher) return Promise.resolve({ok:true,status:200,arrayBuffer:async()=>window.__cipher});
+    if(/\\/download(\\?|$)/.test(String(u))&&window.__cipher) return Promise.resolve({ok:true,status:200,arrayBuffer:async()=>window.__cipher});
     return _f(u,i); };
   window.XMLHttpRequest=class{ constructor(){this.upload={};this.status=0;this.responseText='';}
     open(m,u){this.m=m;this.u=u} setRequestHeader(k,v){(this.hd=this.hd||{})[k]=v}
@@ -414,7 +414,8 @@ const net = await S.ev("JSON.stringify(window.__net)");
 const forms = await S.ev(`(()=>{const raw=new Uint8Array(b64url2buf('${K}'));return JSON.stringify([ '${K}', '${K}'.replace(/-/g,'+').replace(/_/g,'/'), [...raw].map(x=>x.toString(16).padStart(2,'0')).join('') ]);})()`);
 const needles = JSON.parse(forms);
 const reqs = JSON.parse(net);
-ok(reqs.some((r) => r.k === "xhr") && reqs.some((r) => /\/download$/.test(r.url)), "the spy saw the upload and the download (so the next checks mean something)", reqs.map((r) => r.k + " " + r.url).join(" | "));
+ok(reqs.some((r) => r.k === "xhr") && reqs.some((r) => /\/download(\?|$)/.test(r.url)), "the spy saw the upload and the download (so the next checks mean something)", reqs.map((r) => r.k + " " + r.url).join(" | "));
+ok(reqs.some((r) => /\/download\?token=tok321$/.test(r.url)), "the ciphertext request carries the file's share token (so expiry / regenerate really revoke it)", reqs.map((r) => r.url).join(" | "));
 const leaks = reqs.filter((r) => needles.some((n) => (r.url + r.h + r.b).includes(n)));
 ok(leaks.length === 0, "the key (url-safe, standard base64, or hex) appears in NO request URL, header or body", JSON.stringify(leaks).slice(0, 160));
 const up = reqs.find((r) => r.k === "xhr");
@@ -424,6 +425,77 @@ ok(!/secret-plan|hello secret world/.test(up.b + up.url), "neither the real file
 const stores = await S.ev(`JSON.stringify([JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.cookie])`);
 ok(needles.every((n) => !stores.includes(n)), "the key is not in localStorage, sessionStorage or cookies");
 ok(needles.every((n) => !db.log.join("\n").includes(n)), "the server-side request log never contains the key");
+ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
+
+// ───────────────────────── S25: ownership keys ─────────────────────────
+section("S25 Ownership keys: your browser can manage the public items it created; a stranger's can't");
+reset(); S = await boot();
+const keysOf = () => JSON.parse(S.w.localStorage.getItem("cv-manage-keys") || "{}");
+const status = (method, url, body) => S.ev(`fetch(${JSON.stringify(url)},{method:${JSON.stringify(method)},headers:{'Content-Type':'application/json'},body:${JSON.stringify(body ? JSON.stringify(body) : null)}||undefined}).then(r=>r.status)`);
+S.$("#cfInput").value = "Mine";
+await S.ev("submitCreateFolder()"); await S.tick(80);
+const mine = [...db.folders.values()].find((f) => f.name === "Mine");
+ok(!!mine && /^[A-Za-z0-9_-]{43}$/.test(keysOf()[mine._id] || ""), "creating a folder stores its 256-bit management key in this browser", JSON.stringify(keysOf()));
+ok(typeof mine.manageKeyHash === "string" && mine.manageKeyHash.length === 64 && mine.manageKeyHash !== keysOf()[mine._id], "the server kept only a hash of it");
+await S.ev(`renameFolderPr('${mine._id}','Mine')`); S.$("#renameInput").value = "Mine v2"; await S.ev("submitRename()"); await S.tick(60);
+ok(db.folders.get(mine._id).name === "Mine v2", "the owner renames it with no extra step (key sent automatically)");
+const savedKeys = S.w.localStorage.getItem("cv-manage-keys");
+S.w.localStorage.removeItem("cv-manage-keys"); // ← a different browser
+ok(await status("PATCH", `/api/folders/${mine._id}`, { name: "Hacked" }) === 403 && db.folders.get(mine._id).name === "Mine v2", "a stranger can't rename it");
+ok(await status("PATCH", `/api/folders/${mine._id}/visibility`, { visibility: "private" }) === 403 && db.folders.get(mine._id).visibility === "public", "…can't flip it private and take the only new token");
+ok(await status("DELETE", `/api/folders/${mine._id}`) === 403 && db.folders.has(mine._id), "…can't delete it");
+S.w.localStorage.setItem("cv-manage-keys", savedKeys);
+ok(await status("DELETE", `/api/folders/${mine._id}`) === 200 && !db.folders.has(mine._id), "the owner can delete it");
+
+const legacyFolder = mkFolder({ name: "Old" });
+S.w.localStorage.removeItem("cv-manage-keys");
+ok(await status("PATCH", `/api/folders/${legacyFolder._id}`, { name: "Old2" }) === 200, "items that predate ownership (no hash) stay open, exactly as before");
+
+// files, and a request that touches TWO items (move a file into a folder)
+const K_FILE = authModule.newManageKey(), K_FOLDER = authModule.newManageKey();
+const ownedFile = mkFile({ originalName: "mine.txt", manageKeyHash: authModule.hashManageKey(K_FILE) });
+const ownedFolder = mkFolder({ name: "MyBox", manageKeyHash: authModule.hashManageKey(K_FOLDER) });
+const setKeys = (o) => S.w.localStorage.setItem("cv-manage-keys", JSON.stringify(o));
+setKeys({ [ownedFolder._id]: K_FOLDER });
+ok(await status("POST", `/api/folders/${ownedFolder._id}/files`, { fileId: ownedFile._id }) === 403, "moving a file needs the FILE's key too — the folder's key alone isn't enough");
+setKeys({ [ownedFolder._id]: K_FOLDER, [ownedFile._id]: K_FILE });
+ok(await status("POST", `/api/folders/${ownedFolder._id}/files`, { fileId: ownedFile._id }) === 200 && db.files.get(ownedFile._id).folderId === ownedFolder._id, "with both keys (one header, both sent automatically) it works");
+setKeys({});
+ok(await status("DELETE", `/api/files/${ownedFile._id}`) === 403 && db.files.has(ownedFile._id), "a stranger can't delete the owner's public file");
+setKeys({ [ownedFile._id]: K_FILE });
+ok(await status("DELETE", `/api/files/${ownedFile._id}`) === 200 && !db.files.has(ownedFile._id), "the owner can");
+ok(!JSON.stringify(db.log).includes(K_FILE) && !JSON.stringify(db.log).includes(K_FOLDER), "keys never appear in any request URL");
+S.w.localStorage.setItem("cv-manage-keys", "{not json");
+ok(await status("GET", "/api/files") === 200, "a corrupted key store never breaks requests");
+ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
+
+// ───────────────────────── S26: files behind a private folder ─────────────────────────
+section("S26 Files inside a private folder are read with the FOLDER's token (so revoking the folder revokes them)");
+reset(); S = await boot();
+const PF = mkFolder({ name: "Priv", visibility: "private" });
+const PFile = mkFile({ originalName: "a.png", folderId: PF._id }); PF.files.push(PFile._id);
+const tk = JSON.parse(await S.ev(`(()=>{
+  tokenModalFolder={_id:'${PF._id}',visibility:'private',shareToken:'${PF.shareToken}',files:[]};
+  const pubInPriv={_id:'${PFile._id}',visibility:'public',folderId:'${PF._id}',shareToken:'filetok',fileType:'image/png'};
+  return JSON.stringify({
+    media: mediaSrc(pubInPriv),
+    download: withReadToken('/api/files/x/download',pubInPriv),
+    vault: withReadToken('/api/files/x/download',{_id:'x',encrypted:true,folderId:'${PF._id}',shareToken:'own'}),
+    privFile: withReadToken('/x',{_id:'y',visibility:'private',folderId:'${PF._id}',shareToken:'own'}),
+    loose: withReadToken('/x',{_id:'z',visibility:'public',shareToken:'pub'}),
+  });
+})()`));
+ok(tk.media.endsWith("/preview?token=" + PF.shareToken), "a public file in a private folder loads via /preview?token=<folder token>", tk.media);
+ok(tk.download.endsWith("?token=" + PF.shareToken), "…and downloads with the folder token");
+ok(tk.vault.endsWith("?token=" + PF.shareToken), "a vault file's ciphertext is fetched with the vault's token");
+ok(tk.privFile.endsWith("?token=own"), "a private file inside a folder still uses its OWN token (folder access never overrides it)");
+ok(tk.loose.endsWith("?token=pub"), "a file in no folder is unchanged");
+const dl = (t) => S.ev(`fetch('/api/files/${PFile._id}/download${t ? "?token=" + t : ""}').then(r=>r.status)`);
+ok(await dl("") === 403, "by bare id → refused");
+ok(await dl(PFile.shareToken) === 403, "with the file's own token → refused (it's no longer a way in)");
+ok(await dl(PF.shareToken) === 200, "with the folder's token → served");
+PF.shareToken = "zzzzzz";
+ok(await dl("zzzzzz") === 200 && await dl(tk.media.split("token=")[1]) === 403, "after the folder token is regenerated the old one stops working immediately");
 ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
 
 // ───────────────────────── S13: every inline handler resolves ─────────────────────────

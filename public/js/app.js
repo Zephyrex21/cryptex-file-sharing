@@ -109,6 +109,46 @@ async function decryptString(key,cipherB64,ivB64){
   return new TextDecoder().decode(plain);
 }
 
+// ── Ownership keys ──────────────────────────────────────────────────────────
+// Every item you create comes back with a random management key (the server only
+// keeps its hash). It's what lets YOU — and nobody else — rename, delete or
+// re-share a PUBLIC item. It lives in this browser's localStorage (like My Shares,
+// it's a secret: anyone who can read it can manage those items) and is attached
+// to mutating requests as an X-Manage-Key header, never in a URL.
+const MANAGE_KEYS_LS='cv-manage-keys';
+function loadManageKeys(){try{const o=JSON.parse(localStorage.getItem(MANAGE_KEYS_LS)||'{}');return o&&typeof o==='object'?o:{};}catch{return{};}}
+function saveManageKey(id,key){
+  if(!id||!key)return;
+  try{
+    const o=loadManageKeys();delete o[id];o[id]=key;
+    const ids=Object.keys(o);while(ids.length>500)delete o[ids.shift()]; // oldest first
+    localStorage.setItem(MANAGE_KEYS_LS,JSON.stringify(o));
+  }catch{}
+}
+// One request can touch several items (a file AND the folder it's moving into or
+// out of), so send the key of every item the request mentions.
+function manageKeysForRequest(url,init){
+  const store=loadManageKeys();
+  const ids=new Set(url.split('?')[0].match(/[a-f0-9]{24}/g)||[]);
+  try{const b=init&&typeof init.body==='string'?JSON.parse(init.body):null;if(b&&typeof b.fileId==='string')ids.add(b.fileId);}catch{}
+  for(const id of [...ids]){const f=findKnownFile(id);if(f&&f.folderId)ids.add(String(f.folderId));}
+  const keys=[];
+  for(const id of ids){const k=store[id];if(k&&!keys.includes(k))keys.push(k);}
+  return keys.slice(0,6);
+}
+const _nativeFetch=window.fetch.bind(window);
+window.fetch=function(input,init){
+  try{
+    const method=String((init&&init.method)||'GET').toUpperCase();
+    const url=typeof input==='string'?input:String((input&&input.url)||'');
+    if(method!=='GET'&&method!=='HEAD'&&/\/api\/(files|folders)(\/|$)/.test(url)){
+      const keys=manageKeysForRequest(url,init);
+      if(keys.length)init={...(init||{}),headers:{...((init&&init.headers)||{}),'X-Manage-Key':keys.join(',')}};
+    }
+  }catch{ /* never let key lookup break a request */ }
+  return _nativeFetch(input,init);
+};
+
 // Looks up a file object we already have somewhere in local state — the
 // gallery, the folder currently open, a single-file token modal, or a
 // shared folder opened via token — so download/preview calls can attach
@@ -163,10 +203,26 @@ function withFileTokenParam(url,fileId){
   const f=findKnownFile(fileId);
   return f&&f.visibility==='private'&&f.shareToken?`${url}${url.includes('?')?'&':'?'}fileToken=${encodeURIComponent(f.shareToken)}`:url;
 }
+// Which token unlocks a file's BYTES. Usually the file's own — but a public file
+// inside a private folder, and any file inside a vault, are gated by the FOLDER's
+// token (that's what makes revoking the folder's link actually revoke its files).
+// A private, unencrypted file in a folder is still gated by its own token.
+function fileReadToken(f,folderHint){
+  if(!f)return null;
+  if(f.folderId&&(f.encrypted||f.visibility!=='private')){
+    const fo=folderHint||findKnownFolder(String(f.folderId));
+    if(fo&&fo.visibility==='private'&&fo.shareToken)return fo.shareToken;
+  }
+  return f.shareToken||null;
+}
+function withReadToken(url,f,folderHint){
+  const t=fileReadToken(f,folderHint);
+  return t?`${url}${url.includes('?')?'&':'?'}token=${encodeURIComponent(t)}`:url;
+}
 // Private items no longer expose their storage URL — their bytes come through
 // the token-checked /preview route instead. Public items keep the direct URL.
 function mediaSrc(f){
-  return f.fileUrl||f.cloudinaryUrl||withFileToken(`${API}/${f._id}/preview`,f);
+  return f.fileUrl||f.cloudinaryUrl||withReadToken(`${API}/${f._id}/preview`,f);
 }
 // The private-reveal panel (privRevealCtx) always has the item's current
 // token sitting right there on screen — reading it straight from the DOM is
@@ -347,6 +403,7 @@ function proc(){
   xhr.onload=()=>{
     busy=false;
     if(xhr.status===201){
+      try{const d=JSON.parse(xhr.responseText);saveManageKey(d.file&&d.file._id,d.manageKey);}catch{}
       pf.style.width='100%';pp.textContent='100%';toast(`${f.name} uploaded!`,'success');
       celebrateIfFirstTime('cv-first-upload',uzone);
       const isLast=queue.length===0;
@@ -408,6 +465,7 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
       if(xhr.status===201){
         let data={};try{data=JSON.parse(xhr.responseText);}catch{}
         const file=data.file;
+        saveManageKey(file?._id,data.manageKey);
         if(file?._id&&!vaultKeyStr)encKeyCache.set(file._id,await exportKeyB64url(key));
         pf.style.width='100%';pp.textContent='100%';
         const isLast=queue.length===0;
@@ -480,6 +538,7 @@ async function addLink(){
     });
     const data=await res.json().catch(()=>({}));
     if(!res.ok)throw new Error(data.message||'Could not add that link');
+    saveManageKey(data.file&&data.file._id,data.manageKey);
     toast('Link added!','success');
     celebrateIfFirstTime('cv-first-link',document.getElementById('linkAddBtn'));
     input.value='';
@@ -697,7 +756,7 @@ function mkGrid(f,i){
   const type=tc(f.fileType),label=tl(f.fileType);
   const d=document.createElement('div');
   const v=f.visibility||'public';
-  d.className='fcard';d.id=`card-${f._id}`;d.style.animationDelay=`${i*.05}s`;
+  d.className='fcard';d.id=`card-${f._id}`;d.style.animationDelay=`${Math.min(i,12)*.05}s`;
   if(isLink(f.fileType)){
     d.innerHTML=`
       ${SEL_CHECK(f._id)}
@@ -734,7 +793,7 @@ function mkList(f,i){
   const type=tc(f.fileType),label=tl(f.fileType);
   const d=document.createElement('div');
   const v=f.visibility||'public';
-  d.className='fcard';d.id=`card-${f._id}`;d.style.animationDelay=`${i*.04}s`;
+  d.className='fcard';d.id=`card-${f._id}`;d.style.animationDelay=`${Math.min(i,12)*.04}s`;
   if(isLink(f.fileType)){
     d.innerHTML=`
       <div class="lrow">
@@ -780,7 +839,7 @@ function openPrev(id){
     // The /preview backend endpoint fetches from Cloudinary and serves the bytes back
     // with Content-Type: application/pdf + Content-Disposition: inline — so the
     // browser opens it in its native PDF viewer instead of downloading it.
-    window.open(withFileToken(`${API}/${f._id}/preview`,f), '_blank');
+    window.open(withReadToken(`${API}/${f._id}/preview`,f), '_blank');
     return;
   }
   // Image or Video — lightbox
@@ -811,7 +870,7 @@ function lbClick(e){if(e.target===document.getElementById('lb'))closeLB();}
 // so the browser always downloads it with the correct filename and extension.
 function dlFile(id,name){
   const a=document.createElement('a');
-  a.href=withFileToken(`${API}/${id}/download`,findKnownFile(id));
+  a.href=withReadToken(`${API}/${id}/download`,findKnownFile(id));
   a.download=name;
   document.body.appendChild(a);a.click();document.body.removeChild(a);
   toast(`Downloading ${name}…`,'info');
@@ -1198,7 +1257,7 @@ async function decryptAndDownloadVaultFile(id){
   toast('Decrypting…','info');
   try{
     const key=await importKeyB64url(folder._vaultKeyStr);
-    const res=await fetch(`${API}/${id}/download`);
+    const res=await fetch(withReadToken(`${API}/${id}/download`,f,folder));
     if(!res.ok)throw new Error();
     const cipherBuf=await res.arrayBuffer();
     const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
@@ -1282,7 +1341,7 @@ async function renderUnlockedEncryptedModal(f,keyStr){
   // failure here never blocks the (already-successful) unlock itself.
   if(isImg(realType)){
     try{
-      const res=await fetch(`${API}/${f._id}/download`);
+      const res=await fetch(withReadToken(`${API}/${f._id}/download`,f));
       if(res.ok){
         const cipherBuf=await res.arrayBuffer();
         const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
@@ -1301,7 +1360,7 @@ async function decryptAndDownloadEnc(id){
   toast('Decrypting…','info');
   try{
     const key=await importKeyB64url(f._decKeyStr);
-    const res=await fetch(`${API}/${id}/download`);
+    const res=await fetch(withReadToken(`${API}/${id}/download`,f));
     if(!res.ok)throw new Error();
     const cipherBuf=await res.arrayBuffer();
     const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
@@ -1319,7 +1378,7 @@ async function decryptAndPreviewEnc(id){
   toast('Decrypting…','info');
   try{
     const key=await importKeyB64url(f._decKeyStr);
-    const res=await fetch(`${API}/${id}/download`);
+    const res=await fetch(withReadToken(`${API}/${id}/download`,f));
     if(!res.ok)throw new Error();
     const cipherBuf=await res.arrayBuffer();
     const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
@@ -1465,7 +1524,7 @@ function downloadCurFolderZip(){
 function mkFolderCard(f,i){
   const cnt=f.fileCount!==undefined?f.fileCount:(f.files?f.files.length:0);
   const d=document.createElement('div');
-  d.className='fol-card'+(f.encrypted?' fol-vault':'');d.id=`folder-${f._id}`;d.style.animationDelay=`${i*.05}s`;
+  d.className='fol-card'+(f.encrypted?' fol-vault':'');d.id=`folder-${f._id}`;d.style.animationDelay=`${Math.min(i,12)*.05}s`;
   const visBtn=f.encrypted
     ?`<button class="cact cact-vis-priv" title="Encrypted vaults always stay private" disabled style="opacity:.4;cursor:not-allowed"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></button>`
     :`<button class="cact cact-vis-${f.visibility==='public'?'pub':'priv'}" title="${f.visibility==='public'?'Make private':'Click to make public'}" onclick="toggleFolderVis('${f._id}','${f.visibility||'public'}')">${f.visibility==='public'?'<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>`;
@@ -1524,6 +1583,7 @@ async function submitCreateFolder(){
     const res=await fetch(FOLDERS_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,encrypted:wantVault})});
     if(!res.ok)throw new Error();
     const d=await res.json();
+    saveManageKey(d.folder&&d.folder._id,d.manageKey);
     allFolders.unshift(d.folder);
     closeCreateFolder();
     renderFolders();

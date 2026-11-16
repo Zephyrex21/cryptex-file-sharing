@@ -8,10 +8,17 @@ describe("canAccessFile — reading a file (getSingleFile/preview/download)", ()
     expect(canAccessFile(req, file)).toBe(true);
   });
 
-  it("always allows a private ENCRYPTED file by bare id — content is ciphertext, the key is the real gate", () => {
-    const req = { headers: {}, query: {} };
-    const file = { visibility: "private", encrypted: true, shareToken: "abc" };
-    expect(canAccessFile(req, file)).toBe(true);
+  it("no longer serves a private ENCRYPTED file by bare id — expiry/regenerate must really revoke the ciphertext", () => {
+    const file = { visibility: "private", encrypted: true, shareToken: "abc", tokenExpiresAt: null };
+    expect(canAccessFile({ headers: {}, query: {} }, file)).toBe(false);
+    expect(canAccessFile({ headers: {}, query: { token: "old-token" } }, file)).toBe(false);
+    expect(canAccessFile({ headers: {}, query: { token: "abc" } }, file)).toBe(true);
+    expect(canAccessFile({ headers: { "x-share-token": "abc" }, query: {} }, file)).toBe(true);
+  });
+
+  it("an EXPIRED encrypted file's ciphertext is gone too, even with the right token", () => {
+    const file = { visibility: "private", encrypted: true, shareToken: "abc", tokenExpiresAt: new Date(Date.now() - 1000) };
+    expect(canAccessFile({ headers: {}, query: { token: "abc" } }, file)).toBe(false);
   });
 
   it("blocks a private, unencrypted file with no token", () => {

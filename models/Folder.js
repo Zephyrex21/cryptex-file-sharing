@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
 import { generateToken } from "../utils/token.js";
 
+// The owner's manage-key hash must never reach a client (see models/File.js).
+const dropSecrets = (_doc, ret) => { delete ret.manageKeyHash; return ret; };
+
 const folderSchema = new mongoose.Schema(
   {
     name: {
@@ -8,6 +11,9 @@ const folderSchema = new mongoose.Schema(
       required: true,
       trim:     true,
     },
+
+    // SHA-256 (hex) of the creator's manage key — see middleware/auth.js.
+    manageKeyHash: { type: String, default: undefined },
 
     // Same token pattern as File — short 6-char token (see utils/token.js), auto-generated
     shareToken: {
@@ -56,7 +62,7 @@ const folderSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-    toJSON:     { virtuals: true }, // include virtuals in responses
+    toJSON:     { virtuals: true, transform: dropSecrets }, // include virtuals in responses
   }
 );
 

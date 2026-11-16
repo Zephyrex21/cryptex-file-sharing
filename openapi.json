@@ -3,7 +3,7 @@
   "info": {
     "title": "Cryptex API",
     "version": "1.0.0",
-    "description": "Token-based, optionally end-to-end-encrypted file sharing. No accounts — visibility and share tokens are the entire access-control model: a public file/folder is open to anyone (including rename/delete), while a private one needs its own current, unexpired share token for EVERY operation on it, reads and writes alike — pass it as a `token` query parameter (or `X-Share-Token` header). When moving a file out of a private folder, that folder's token goes in `sourceToken` (or `X-Source-Token`). New tokens are 6 lowercase letters/digits; older items keep their original 16-character hex tokens. See the project README for the full encrypted-upload contract (multipart fields for AES-256-GCM ciphertext + per-field IVs)."
+    "description": "Token-based, optionally end-to-end-encrypted file sharing. No accounts — visibility and share tokens are the entire access-control model: a public file/folder is readable by anyone, but changing it (rename/delete/visibility/move) needs the creator's manage key — returned once as `manageKey` when the item is created and sent back in the `X-Manage-Key` header (items created before ownership existed stay open), while a private one needs its own current, unexpired share token for EVERY operation on it, reads and writes alike — pass it as a `token` query parameter (or `X-Share-Token` header). When moving a file out of a private folder, that folder's token goes in `sourceToken` (or `X-Source-Token`). New tokens are 6 lowercase letters/digits; older items keep their original 16-character hex tokens. See the project README for the full encrypted-upload contract (multipart fields for AES-256-GCM ciphertext + per-field IVs)."
   },
   "servers": [
     {
@@ -154,6 +154,17 @@
           "message": {
             "type": "string"
           }
+        }
+      }
+    },
+    "parameters": {
+      "ManageKey": {
+        "name": "X-Manage-Key",
+        "in": "header",
+        "required": false,
+        "description": "The management key returned once as `manageKey` when the item was created. Required to change a PUBLIC item that has an owner; also accepted for private ones. Several keys may be sent comma-separated when one request touches more than one item (e.g. moving a file into a folder).",
+        "schema": {
+          "type": "string"
         }
       }
     }

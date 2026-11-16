@@ -3,7 +3,13 @@ import Folder from "../models/Folder.js";
 import File   from "../models/File.js";
 import { ZipArchive } from "archiver";
 import { Readable } from "stream";
-import { canAccessFolder, canLeaveFolder, canMutateFile, canDeleteFolder, canMoveFile } from "../middleware/auth.js";
+import { once } from "events";
+import supabase from "../config/supabase.js";
+import {
+  canAccessFolder, canMutateFolder, canLeaveFolder, canMutateFile, canDeleteFolder, canMoveFile,
+  newManageKey, hashManageKey, mutationDeniedMessage,
+} from "../middleware/auth.js";
+import { rotateObjectPath, undoRotation } from "../utils/storagePaths.js";
 import { generateToken } from "../utils/token.js";
 import { toClientFolder } from "../utils/clientView.js";
 import { serverError } from "../utils/httpError.js";
@@ -11,6 +17,8 @@ import { withTokenRetry } from "../utils/tokenRetry.js";
 
 // Same defense-in-depth as fileUpload.js's sanitizeOriginalName — strip
 // control characters and cap length before anything reaches storage.
+const BUCKET = process.env.SUPABASE_BUCKET || "cloudvault-files";
+
 const sanitizeFolderName = (name) =>
   // eslint-disable-next-line no-control-regex -- intentional: stripping control chars is the point
   String(name).replace(/[\x00-\x1F\x7F]/g, "").slice(0, 255).trim();
@@ -28,6 +36,42 @@ export const sanitizeZipEntryName = (name) => {
   return base.replace(/^\.+/, "").trim() || "file";
 };
 
+// ── Storage rotation for files that move behind a private folder ─────────────
+// A file kept in a private folder may itself be flagged public (that only hides it
+// from the gallery). Whatever storage URL it had before was handed out publicly,
+// so the object is moved to a fresh random path whenever it goes behind a private
+// folder — the same trick setVisibility uses for a single file. Only plain public
+// uploads qualify: encrypted blobs never expose a URL, links have no object, and a
+// file that is itself private was already rotated when it became private.
+const needsFolderRotation = (file) => file && file.visibility !== "private" && !file.encrypted && file.itemType !== "link" && !!file.filePath;
+
+const rotateFiles = async (files) => {
+  const done = [];
+  try {
+    for (const file of files) {
+      if (!needsFolderRotation(file)) continue;
+      const rotated = await rotateObjectPath(supabase, BUCKET, file);
+      if (rotated) done.push({ file, from: file.filePath, rotated });
+    }
+  } catch (e) {
+    await undoRotations(done);
+    throw e;
+  }
+  return done;
+};
+const rotateFolderFiles = async (folder) => {
+  if (!folder.files?.length) return [];
+  const files = await File.find({ _id: { $in: folder.files } });
+  return rotateFiles(files);
+};
+// One bulkWrite = one round-trip and no half-applied state to reason about.
+const persistRotations = (rotations) =>
+  File.bulkWrite(rotations.map(({ file, rotated }) => ({
+    updateOne: { filter: { _id: file._id }, update: { $set: { filePath: rotated.filePath, fileUrl: rotated.fileUrl } } },
+  })));
+const undoRotations = (rotations) =>
+  Promise.all(rotations.map(({ from, rotated }) => undoRotation(supabase, BUCKET, from, rotated.filePath)));
+
 // ── CREATE ─────────────────────────────────────────────────────────────────
 export const createFolder = async (req, res) => {
   try {
@@ -36,7 +80,9 @@ export const createFolder = async (req, res) => {
       return res.status(400).json({ message: "Folder name is required" });
     }
 
+    const manageKey = newManageKey();
     const folder = await withTokenRetry(() => Folder.create({
+      manageKeyHash: hashManageKey(manageKey),
       name:        sanitizeFolderName(name),
       // An encrypted vault is always private — same reasoning as encrypted
       // files: a public folder nobody has the key for has no purpose.
@@ -45,7 +91,7 @@ export const createFolder = async (req, res) => {
       shareToken:  generateToken(),
     }));
 
-    res.status(201).json({ message: "Folder created!", folder });
+    res.status(201).json({ message: "Folder created!", folder, manageKey });
   } catch (e) { serverError(res, e); }
 };
 
@@ -150,8 +196,8 @@ export const renameFolder = async (req, res) => {
 
     const existing = await Folder.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: "Folder not found" });
-    if (!canAccessFolder(req, existing)) {
-      return res.status(403).json({ message: "Private folder — a valid, unexpired token is required" });
+    if (!canMutateFolder(req, existing)) {
+      return res.status(403).json({ message: mutationDeniedMessage(existing, "folder") });
     }
 
     const folder = await Folder.findByIdAndUpdate(
@@ -182,8 +228,8 @@ export const setFolderVisibility = async (req, res) => {
     // rather than the target visibility.
     const existing = await Folder.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: "Folder not found" });
-    if (!canAccessFolder(req, existing)) {
-      return res.status(403).json({ message: "Private folder — a valid, unexpired token is required" });
+    if (!canMutateFolder(req, existing)) {
+      return res.status(403).json({ message: mutationDeniedMessage(existing, "folder") });
     }
 
     if (visibility === "public") {
@@ -214,11 +260,34 @@ export const setFolderVisibility = async (req, res) => {
       update.viewCount = 0;
     }
 
-    const folder = await withTokenRetry(() => {
-      if (update.shareToken) update.shareToken = generateToken(); // fresh token if the last one collided
-      return Folder.findByIdAndUpdate(req.params.id, update, { new: true });
-    });
-    if (!folder) return res.status(404).json({ message: "Folder not found" });
+    // A folder going public → private: the files inside were publicly listed (their
+    // storage URLs handed out) up to now. Move each object to a fresh random path
+    // so those old URLs stop working; from here on the folder's files are only
+    // reachable through the token-checked routes. Fails closed.
+    let rotations = [];
+    if (visibility === "private" && existing.visibility !== "private") {
+      try {
+        rotations = await rotateFolderFiles(existing);
+      } catch {
+        return res.status(502).json({ message: "Couldn't secure the folder's files in storage — nothing was changed, please try again" });
+      }
+    }
+
+    let folder;
+    try {
+      folder = await withTokenRetry(() => {
+        if (update.shareToken) update.shareToken = generateToken(); // fresh token if the last one collided
+        return Folder.findByIdAndUpdate(req.params.id, update, { new: true });
+      });
+      if (folder && rotations.length) await persistRotations(rotations);
+    } catch (e) {
+      await undoRotations(rotations);
+      throw e;
+    }
+    if (!folder) {
+      await undoRotations(rotations);
+      return res.status(404).json({ message: "Folder not found" });
+    }
 
     res.status(200).json({ message: `Visibility set to ${visibility}`, folder });
   } catch (e) { serverError(res, e); }
@@ -233,17 +302,20 @@ export const deleteFolder = async (req, res) => {
     // Deleting tolerates an expired token (see canDeleteFolder) so an expired
     // private folder can still be cleaned up instead of being stuck forever.
     if (!canDeleteFolder(req, folder)) {
-      return res.status(403).json({ message: "Private folder — a valid token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(folder, "folder") });
     }
 
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
-        // Unlink every file that was in this folder
+        // Unlink every file that was in this folder. If the folder was PRIVATE, its
+        // files must not fall out into the public gallery just because the folder
+        // went away (they were only hidden by it) — they become private files,
+        // each reachable with its own token.
         if (folder.files.length > 0) {
           await File.updateMany(
             { _id: { $in: folder.files } },
-            { $set: { folderId: null } },
+            { $set: folder.visibility === "private" ? { folderId: null, visibility: "private" } : { folderId: null } },
             { session }
           );
         }
@@ -289,12 +361,12 @@ export const addFileToFolder = async (req, res) => {
     }
 
     // Gated by the FOLDER's own state — you're modifying its membership.
-    if (!canAccessFolder(req, folder)) {
-      return res.status(403).json({ message: "Private folder — a valid, unexpired token is required" });
+    if (!canMutateFolder(req, folder)) {
+      return res.status(403).json({ message: mutationDeniedMessage(folder, "folder") });
     }
     // ...and by the FILE's own state, since this also reassigns file.folderId.
     if (!canMutateFile(req, file)) {
-      return res.status(403).json({ message: "This file is private — a valid share token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(file) });
     }
 
     // Already in this exact folder?
@@ -326,6 +398,18 @@ export const addFileToFolder = async (req, res) => {
     // (a validation error, a dropped connection) can't leave them
     // disagreeing with each other, e.g. the file listed in both folders'
     // arrays, or in neither.
+    // Landing in a PRIVATE folder: retire whatever storage URL this file had while
+    // it was publicly listed (see the rotation notes above). Fails closed.
+    let rotations = [];
+    if (folder.visibility === "private") {
+      try {
+        rotations = await rotateFiles([file]);
+      } catch {
+        return res.status(502).json({ message: "Couldn't secure the file in storage — nothing was changed, please try again" });
+      }
+      for (const { file: f, rotated } of rotations) { f.filePath = rotated.filePath; f.fileUrl = rotated.fileUrl; }
+    }
+
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
@@ -338,6 +422,9 @@ export const addFileToFolder = async (req, res) => {
         await folder.save({ session });
         await file.save({ session });
       });
+    } catch (e) {
+      await undoRotations(rotations);
+      throw e;
     } finally {
       await session.endSession();
     }
@@ -359,14 +446,14 @@ export const removeFileFromFolder = async (req, res) => {
 
     if (!folder) return res.status(404).json({ message: "Folder not found" });
     if (!file)   return res.status(404).json({ message: "File not found" });
-    if (!canAccessFolder(req, folder)) {
-      return res.status(403).json({ message: "Private folder — a valid, unexpired token is required" });
+    if (!canMutateFolder(req, folder)) {
+      return res.status(403).json({ message: mutationDeniedMessage(folder, "folder") });
     }
     // The FILE's own rules apply too — this route changes file.folderId, so it
     // can't be a back door around a private file's token (previously any public
     // folder id + any file id detached a private file with no token at all).
     if (!canMoveFile(req, file)) {
-      return res.status(403).json({ message: "This file is private — a valid share token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(file) });
     }
     // ...and the file must actually belong to THIS folder. Without this, a
     // caller could use an unrelated folder they can write to to pull a file out
@@ -395,48 +482,102 @@ export const removeFileFromFolder = async (req, res) => {
 };
 
 // ── Shared ZIP assembly ────────────────────────────────────────────────────
-// Used by both the folder ZIP and the batch "download selected" ZIP. These
-// used to fetch each file's headers one at a time in a loop, so total wait
-// grew with the SUM of every file's round-trip. Now they're fetched a few at
-// a time (ZIP_FETCH_CONCURRENCY) and appended in the original order, so a big
-// folder of small files is a lot faster while the first bytes still start
-// flowing after the first batch rather than after everything has been
-// fetched. A small cap (not "all at once") keeps one request from opening
-// dozens of connections to storage simultaneously.
-const ZIP_FETCH_CONCURRENCY = 4;
+// Used by both the folder ZIP and the batch "download selected" ZIP.
+//
+// Entries are streamed ONE AT A TIME: the next file is only appended once the
+// previous one has been fully consumed. The previous version fetched every
+// file's response up front and queued them all on the archive, which then drained
+// the queue sequentially — so a 200-file folder held ~200 open storage responses
+// (sockets + buffers) while the first one was still being compressed. Now at most
+// two are ever open: the file being written and the next one, whose headers are
+// fetched ahead so there is no idle gap between entries.
+//
+// `signal` ties the work to the client's connection: when it aborts (the browser
+// closed the tab / cancelled the download) the loop stops, open storage requests
+// are cancelled, and nothing is fetched for files that will never be sent.
+export const ZIP_MAX_FILES = Number(process.env.ZIP_MAX_FILES) || 500;
+export const ZIP_MAX_BYTES = (Number(process.env.ZIP_MAX_MB) || 1024) * 1024 * 1024;
 
-export const appendFilesToZip = async (archive, files) => {
+// Returns an error message if the selection is too big to stream through this
+// server, otherwise null. A ZIP of the whole bucket shouldn't be one click away.
+export const checkZipLimits = (files) => {
+  if (files.length > ZIP_MAX_FILES) return `Too many files for one ZIP (max ${ZIP_MAX_FILES}) — download in smaller groups`;
+  const total = files.reduce((sum, f) => sum + (Number(f.fileSize) || 0), 0);
+  if (total > ZIP_MAX_BYTES) return `Selection is too large for one ZIP (max ${Math.round(ZIP_MAX_BYTES / 1024 / 1024)} MB) — download in smaller groups`;
+  return null;
+};
+
+// Already-compressed formats gain nothing from deflate but still burn CPU on it.
+const ALREADY_COMPRESSED = /^(image\/(jpeg|png|gif|webp)|video\/|application\/(zip|pdf|vnd\.openxmlformats-officedocument\.))/i;
+export const zipEntryOptions = (file, name) =>
+  ALREADY_COMPRESSED.test(file.fileType || "") ? { name, store: true } : { name };
+
+const openStorage = async (file, signal) => {
+  const sourceUrl = file.fileUrl || file.cloudinaryUrl;
+  if (!sourceUrl) return null;
+  try {
+    const response = await fetch(sourceUrl, { signal });
+    return response.ok && response.body ? response : null;
+  } catch {
+    // Skip a file that fails to fetch rather than aborting the whole zip
+    return null;
+  }
+};
+// Resolves when a Readable has been fully read by its consumer (or died trying).
+const consumed = (stream) => once(stream, "close").catch(() => {});
+
+export const appendFilesToZip = async (archive, files, { signal } = {}) => {
   // Guard against two files sharing the same name inside the zip
   const usedNames = new Set();
-  for (let i = 0; i < files.length; i += ZIP_FETCH_CONCURRENCY) {
-    const batch = files.slice(i, i + ZIP_FETCH_CONCURRENCY);
-    const responses = await Promise.all(batch.map(async (file) => {
-      const sourceUrl = file.fileUrl || file.cloudinaryUrl;
-      if (!sourceUrl) return null;
-      try {
-        const response = await fetch(sourceUrl);
-        return response.ok && response.body ? response : null;
-      } catch {
-        // Skip a file that fails to fetch rather than aborting the whole zip
-        return null;
-      }
-    }));
-    batch.forEach((file, idx) => {
-      const response = responses[idx];
-      if (!response) return;
-      let name = sanitizeZipEntryName(file.originalName || "file");
-      if (usedNames.has(name)) {
-        const dot = name.lastIndexOf(".");
-        const ext = dot > 0 ? name.slice(dot) : "";
-        const base = dot > 0 ? name.slice(0, dot) : name;
-        let n = 2;
-        while (usedNames.has(`${base} (${n})${ext}`)) n++;
-        name = `${base} (${n})${ext}`;
-      }
-      usedNames.add(name);
-      archive.append(Readable.fromWeb(response.body), { name });
-    });
+  let next = files.length ? openStorage(files[0], signal) : null;
+  for (let i = 0; i < files.length; i++) {
+    const response = await next;
+    next = i + 1 < files.length && !signal?.aborted ? openStorage(files[i + 1], signal) : null;
+    if (signal?.aborted) { response?.body?.cancel().catch(() => {}); break; }
+    if (!response) continue;
+
+    const file = files[i];
+    let name = sanitizeZipEntryName(file.originalName || "file");
+    if (usedNames.has(name)) {
+      const dot = name.lastIndexOf(".");
+      const ext = dot > 0 ? name.slice(dot) : "";
+      const base = dot > 0 ? name.slice(0, dot) : name;
+      let n = 2;
+      while (usedNames.has(`${base} (${n})${ext}`)) n++;
+      name = `${base} (${n})${ext}`;
+    }
+    usedNames.add(name);
+
+    const stream = Readable.fromWeb(response.body);
+    const onAbort = () => stream.destroy(); // never leave a half-read entry waiting forever
+    signal?.addEventListener("abort", onAbort, { once: true });
+    archive.append(stream, zipEntryOptions(file, name));
+    await consumed(stream); // backpressure: don't open the next body until this one is written
+    signal?.removeEventListener("abort", onAbort);
   }
+  // A prefetched-but-never-used response must not be left holding a socket open.
+  if (next) (await next)?.body?.cancel().catch(() => {});
+};
+
+// Wires a ZipArchive to the response and to the client's connection, streams the
+// files and finalizes. Shared by both ZIP endpoints.
+export const streamZip = async (res, files) => {
+  const controller = new AbortController();
+  const archive = new ZipArchive({ zlib: { level: 6 } });
+  archive.on("error", (err) => {
+    controller.abort();
+    if (!res.headersSent) serverError(res, err);
+    else res.destroy();
+  });
+  // Client went away before we finished: stop fetching, stop compressing.
+  res.once("close", () => {
+    if (res.writableFinished) return;
+    controller.abort();
+    archive.abort();
+  });
+  archive.pipe(res);
+  await appendFilesToZip(archive, files, { signal: controller.signal });
+  if (!controller.signal.aborted) await archive.finalize();
 };
 
 
@@ -468,19 +609,14 @@ export const downloadFolderZip = async (req, res) => {
       return res.status(404).json({ message: "No files available to download in this folder" });
     }
 
+    const tooBig = checkZipLimits(files);
+    if (tooBig) return res.status(413).json({ message: tooBig });
+
     const safeName = (folder.name || "folder").replace(/[^a-z0-9_-]/gi, "_");
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${safeName}.zip"`);
 
-    const archive = new ZipArchive({ zlib: { level: 6 } });
-    archive.on("error", (err) => {
-      if (!res.headersSent) serverError(res, err);
-      else res.destroy();
-    });
-    archive.pipe(res);
-
-    await appendFilesToZip(archive, files);
-    await archive.finalize();
+    await streamZip(res, files);
   } catch (e) {
     if (!res.headersSent) serverError(res, e);
   }

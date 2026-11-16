@@ -1,4 +1,5 @@
 import express from "express";
+import compression from "compression";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -39,6 +40,15 @@ if (process.env.TRUST_PROXY) {
   app.set("trust proxy", Number.isNaN(hops) ? process.env.TRUST_PROXY : hops);
 }
 
+// gzip/brotli for text responses (HTML/CSS/JS/JSON) — app.js alone is ~150 KB raw,
+// ~38 KB compressed. File bytes are deliberately excluded: they are already
+// compressed (or opaque), compressing them would waste CPU and — worse — drop the
+// Content-Length / Range support the download routes rely on.
+const FILE_BYTES_ROUTE = /\/(download|preview|zip|batch-zip)$/;
+app.use(compression({
+  filter: (req, res) => (FILE_BYTES_ROUTE.test(req.path) ? false : compression.filter(req, res)),
+}));
+
 app.use(express.json());
 
 // ── Security headers & CORS ─────────────────────────────────────────────────
@@ -51,7 +61,7 @@ app.use((req, res, next) => {
   if (allowedOrigin) {
     res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Share-Token, X-Source-Token, X-File-Token");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Share-Token, X-Source-Token, X-File-Token, X-Manage-Key");
   }
   // Clickjacking protection — this app has no legitimate reason to ever be framed.
   res.setHeader("X-Frame-Options", "DENY");
@@ -74,7 +84,23 @@ app.use((req, res, next) => {
 });
 
 // ── Static frontend ────────────────────────────────────────────────────────
-app.use(express.static(path.join(__dirname, "public")));
+// Cache policy: fonts never change under the same name → cache for a year;
+// images and vendored libs rarely change → a week; HTML/CSS/JS must pick up a
+// deploy immediately, so they are always revalidated (ETag → cheap 304s) rather
+// than cached blind. Before this, every asset — including 113 KB of fonts — was
+// re-requested on every page load.
+app.use(express.static(path.join(__dirname, "public"), {
+  etag: true,
+  setHeaders(res, filePath) {
+    if (/\.(woff2?|ttf|otf)$/i.test(filePath)) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (/[\\/]vendor[\\/]/.test(filePath) || /\.(png|jpe?g|webp|ico|svg)$/i.test(filePath)) {
+      res.setHeader("Cache-Control", "public, max-age=604800");
+    } else {
+      res.setHeader("Cache-Control", "no-cache");
+    }
+  },
+}));
 
 // ── API Routes ─────────────────────────────────────────────────────────────
 app.use("/api/files",   fileUploadRoutes);

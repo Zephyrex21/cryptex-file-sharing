@@ -110,7 +110,7 @@ flowchart LR
 | Principle | How it shows up |
 |---|---|
 | **Separate metadata from bytes** | MongoDB holds records, tokens and relationships; Supabase holds the objects. Neither alone is enough to reconstruct a private file. |
-| **The token is the permission** | There are no accounts. A private item's current, unexpired token authorizes access; public items are open by design (a "drop box" model). |
+| **The token is the permission** | There are no accounts. A private item's current, unexpired token authorizes access. Public items are readable by all, but only their creator's *manage key* can change them. |
 | **Don't trust the server with secrets** | Encryption keys are generated and used in the browser and never appear in a request, response, log or database row. |
 | **Thin controllers, shared rules** | Access rules live in one module (`middleware/auth.js`), so every route applies them identically. |
 | **Fail closed on privacy actions** | If a storage operation required for a privacy change fails, the change is rejected rather than reported as done. |
@@ -146,12 +146,15 @@ sequenceDiagram
 
 | Item | Read (view, download) | Change (rename, visibility, delete, move) |
 |---|---|---|
-| Public file or folder | Anyone | Anyone (drop-box model) |
-| Private file | Valid, unexpired token | Valid, unexpired token¹ |
-| Encrypted file | Ciphertext and encrypted metadata by id (unusable without the key) | Valid, unexpired token¹ |
-| Private folder or vault | Valid, unexpired token | Valid, unexpired token¹; uploads into a vault need the vault's token |
+| Public file or folder | Anyone | The creator's **manage key**² (items created before ownership existed stay open to anyone) |
+| Public file *inside a private folder* | The **folder's** valid, unexpired token (not the file's own, not its bare id) | The manage key² |
+| Private file | Valid, unexpired token | Valid, unexpired token¹ — or the manage key |
+| Encrypted file | Valid, unexpired token (ciphertext is revocable); a vault file needs the **vault's** token | Valid, unexpired token¹ — or the manage key |
+| Private folder or vault | Valid, unexpired token | Valid, unexpired token¹ — or the manage key; uploads into a vault need the vault's token |
 
 ¹ Deleting also works with an *expired* token (it must still be the current one), so expiry can never strand data.
+
+² **Manage keys.** Every file, link and folder is created with a random 256-bit key. The server stores only its SHA-256 hash; the plain key is returned once and kept in the creator's browser (`localStorage`, `cv-manage-keys`), then sent automatically in an `X-Manage-Key` header (never in a URL). Without it a stranger can no longer delete, rename, move or privatise a public item. The trade-off: the key lives in one browser, so managing a public item from another device isn't possible (private items still work with their token). Treat the key store like My Shares — anyone who can read it can manage those items.
 
 ### Data model
 
@@ -361,15 +364,18 @@ The app runs on any Node host; the live demo is deployed on Render.
 ## Known limitations and roadmap
 
 **Limitations (by design or not yet addressed)**
-- **No accounts.** A private item's token grants full control (view, rename, delete, change visibility, rotate the token), and public items can be modified by anyone.
+- **No accounts.** A private item's token grants full control (view, rename, delete, change visibility, rotate the token). Public items created **before** manage keys existed have no owner and can still be modified by anyone; new ones can only be changed with their key, which lives in the creator's browser (if the key is lost, nobody can change that public item any more — but nobody can hijack it either).
+- A view limit (`maxViews`) caps how many times a *link is opened*, not how many follow-up requests one opened view makes, so it does not limit ciphertext downloads by someone who already holds the token.
+- A vault's key is shared by all its files and can't be rotated, so revoking a vault link stops *server access* to the ciphertext but can't take back a key someone already holds.
 - **Web-delivered encryption** requires trusting the server's JavaScript (see [Security model](#security-model)).
 - Encryption happens at upload time only; existing plain files can't be encrypted in place or added to a vault afterwards.
 - Encrypted files are excluded from ZIP downloads.
 - The storage bucket is public; privacy of private objects rests on unguessable paths and server mediation rather than signed URLs.
 - Link-preview DNS validation and the actual connection resolve separately, leaving a narrow DNS-rebinding window.
+- ZIP downloads are capped (`ZIP_MAX_FILES`, default 500; `ZIP_MAX_MB`, default 1024) so one click can't stream the whole bucket through the server.
 
 **Roadmap**
-- Separate read-only *view* tokens from *manage* tokens.
+- Separate read-only *view* tokens from *manage* tokens for private items (manage keys already cover public ones).
 - Private bucket with short-lived signed URLs.
 - Pin validated IPs for link-preview connections.
 - Bind ciphertext to its metadata (AES-GCM additional data) with a versioned format.

@@ -14,6 +14,7 @@ const { JSDOM } = require("jsdom");
 export const PROJECT = process.env.PROJECT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const auth = await import(pathToFileURL(path.join(PROJECT, "middleware/auth.js")));
 const { generateToken } = await import(pathToFileURL(path.join(PROJECT, "utils/token.js")));
+export const authModule = auth;
 
 // ── in-memory "database" ────────────────────────────────────────────────────
 export const db = { files: new Map(), folders: new Map(), seq: 0, log: [] };
@@ -47,7 +48,10 @@ async function route(method, urlStr, init = {}) {
   const url = new URL(urlStr, "http://localhost:3000");
   const p = url.pathname.replace(/^\/api/, "");
   const req = {
-    query: Object.fromEntries(url.searchParams), headers: {}, params: {},
+    query: Object.fromEntries(url.searchParams), params: {},
+    // Real servers (Express) lower-case header names — do the same so the real
+    // middleware/auth.js sees exactly what it would in production (X-Manage-Key…).
+    headers: Object.fromEntries(Object.entries(init.headers || {}).map(([k, v]) => [k.toLowerCase(), v])),
     body: init.body ? JSON.parse(init.body) : {},
   };
   db.log.push(`${method} ${url.pathname}${url.search}`);
@@ -69,7 +73,8 @@ async function route(method, urlStr, init = {}) {
     if (!f) return json(404, { message: "Not found" });
     const sub = m[2];
     if (method === "GET") {
-      if (!auth.canAccessFile(req, f)) return json(403, { message: "private" });
+      const parent = f.folderId ? db.folders.get(f.folderId) || null : null;
+      if (!auth.canReadFile(req, f, parent)) return json(403, { message: "private" });
       return json(200, { file: clone(f) });
     }
     if (method === "PATCH" && sub === "/visibility") {
@@ -92,7 +97,7 @@ async function route(method, urlStr, init = {}) {
       return json(200, { file: clone(f) });
     }
     if (method === "DELETE") {
-      if (!auth.canMutateFile(req, f)) return json(403, { message: "private" });
+      if (!auth.canDeleteFile(req, f)) return json(403, { message: "private" });
       if (f.folderId && db.folders.get(f.folderId)) { const fo = db.folders.get(f.folderId); fo.files = fo.files.filter((i) => i !== f._id); }
       db.files.delete(f._id);
       return json(200, { message: "Deleted!" });
@@ -104,8 +109,10 @@ async function route(method, urlStr, init = {}) {
     return json(200, { folders: [...db.folders.values()].filter((f) => f.visibility !== "private").map(folderView) });
   }
   if (method === "POST" && p === "/folders") {
-    const f = mkFolder({ name: req.body.name, encrypted: !!req.body.encrypted, visibility: req.body.encrypted ? "private" : "public" });
-    return json(201, { folder: folderView(f) });
+    const manageKey = auth.newManageKey();
+    const f = mkFolder({ name: req.body.name, encrypted: !!req.body.encrypted, visibility: req.body.encrypted ? "private" : "public", manageKeyHash: auth.hashManageKey(manageKey) });
+    const view = folderView(f); delete view.manageKeyHash;
+    return json(201, { folder: view, manageKey });
   }
   if (method === "GET" && (m = p.match(/^\/folders\/token\/([^/]+)$/))) {
     const f = [...db.folders.values()].find((x) => x.shareToken === decodeURIComponent(m[1]) && x.visibility === "private");
@@ -121,7 +128,7 @@ async function route(method, urlStr, init = {}) {
       return json(200, { folder: folderView(folder) });
     }
     if (method === "PATCH" && sub === "/visibility") {
-      if (!auth.canAccessFolder(req, folder)) return json(403, { message: "private folder" });
+      if (!auth.canMutateFolder(req, folder)) return json(403, { message: "private folder" });
       const { visibility, regenerateToken, expiresIn, maxViews } = req.body;
       if (visibility === "public") Object.assign(folder, { visibility: "public", tokenExpiresAt: null, maxViews: null });
       else {
@@ -133,12 +140,12 @@ async function route(method, urlStr, init = {}) {
       return json(200, { folder: folderView(folder) });
     }
     if (method === "PATCH" && sub === "") {
-      if (!auth.canAccessFolder(req, folder)) return json(403, { message: "private folder" });
+      if (!auth.canMutateFolder(req, folder)) return json(403, { message: "private folder" });
       folder.name = req.body.name;
       return json(200, { folder: folderView(folder) });
     }
     if (method === "DELETE" && sub === "") {
-      if (!auth.canAccessFolder(req, folder)) return json(403, { message: "private folder" });
+      if (!auth.canDeleteFolder(req, folder)) return json(403, { message: "private folder" });
       folder.files.forEach((id) => { const f = db.files.get(id); if (f) f.folderId = null; });
       db.folders.delete(folder._id);
       return json(200, { message: "Folder deleted!" });
@@ -146,7 +153,7 @@ async function route(method, urlStr, init = {}) {
     if (method === "POST" && sub === "/files") {
       const file = db.files.get(req.body.fileId);
       if (!file) return json(404, { message: "File not found" });
-      if (!auth.canAccessFolder(req, folder)) return json(403, { message: "private folder" });
+      if (!auth.canMutateFolder(req, folder)) return json(403, { message: "private folder" });
       if (!auth.canMutateFile(req, file)) return json(403, { message: "private file" });
       if (file.folderId && file.folderId !== folder._id) {
         const src = db.folders.get(file.folderId);
@@ -158,7 +165,7 @@ async function route(method, urlStr, init = {}) {
     }
     if (method === "DELETE" && sub.startsWith("/files/")) {
       const file = db.files.get(m[3]);
-      if (!auth.canAccessFolder(req, folder)) return json(403, { message: "private folder" });
+      if (!auth.canMutateFolder(req, folder)) return json(403, { message: "private folder" });
       folder.files = folder.files.filter((i) => i !== m[3]); if (file) file.folderId = null;
       return json(200, { folder: folderView(folder) });
     }

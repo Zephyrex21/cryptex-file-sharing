@@ -3,12 +3,14 @@ import mongoose from "mongoose";
 import File from "../models/File.js";
 import Folder from "../models/Folder.js";
 import supabase from "../config/supabase.js";
-import { Readable } from "stream";
-import { ZipArchive } from "archiver";
+import { Readable, pipeline } from "stream";
 import { isSafeUrl, safeFetchHtml, safeFetchImage, extractMeta } from "./linkPreview.js";
 import { checkKnownMalwareHash, isScanConfigured } from "../utils/malwareScan.js";
-import { appendFilesToZip } from "./folderController.js";
-import { canAccessFile, canMutateFile, canAccessFolder, canDeleteFile } from "../middleware/auth.js";
+import { streamZip, checkZipLimits } from "./folderController.js";
+import {
+  canReadFile, canMutateFile, canMutateFolder, canDeleteFile,
+  newManageKey, hashManageKey, mutationDeniedMessage,
+} from "../middleware/auth.js";
 import { generateToken } from "../utils/token.js";
 import { newObjectPath, rotateObjectPath, undoRotation } from "../utils/storagePaths.js";
 import { toClientFile } from "../utils/clientView.js";
@@ -87,8 +89,14 @@ const looksLikeText = (buffer) => {
   return !sample.toString("utf8").includes("\uFFFD");
 };
 export const verifyMagicBytes = (buffer, mimetype) => {
-  const sig = MAGIC_BYTES[mimetype];
-  if (!sig) return true; // type not in our table — fileFilter already restricts to ALLOWED, so this shouldn't occur
+  const sig = Object.hasOwn(MAGIC_BYTES, mimetype) ? MAGIC_BYTES[mimetype] : undefined;
+  // FAIL CLOSED. This used to return true for any type missing from the table, on
+  // the assumption that the multer fileFilter had already restricted uploads to
+  // ALLOWED. It hadn't: the filter deliberately lets application/octet-stream
+  // through (client-encrypted uploads are opaque), so an UNencrypted upload that
+  // claimed octet-stream skipped both the allowlist and the content check and
+  // landed in the public gallery as-is.
+  if (!sig) return false;
   if (sig === "webp") return bufferStartsWith(buffer, [0x52,0x49,0x46,0x46]) && buffer.slice(8,12).toString("ascii") === "WEBP";
   if (sig === "avi")  return bufferStartsWith(buffer, [0x52,0x49,0x46,0x46]) && buffer.slice(8,12).toString("ascii") === "AVI ";
   if (sig === "ftyp") return buffer.length >= 8 && buffer.slice(4,8).toString("ascii") === "ftyp";
@@ -125,10 +133,32 @@ const CODE_EXT_TO_MIME = {
   ".css": "text/css", ".html": "text/html", ".sql": "application/sql",
   ".yml": "text/yaml", ".yaml": "text/yaml", ".sh": "application/x-sh",
 };
+// Browsers (notably on Linux, or for less common formats) often send
+// application/octet-stream for files they can't type — including perfectly
+// ordinary .docx/.pdf/.jpg uploads. Since octet-stream is no longer accepted as a
+// type of its own for plain uploads, fall back to the extension for the allowed
+// non-code formats too; the magic-byte check below still verifies the content.
+const EXT_TO_MIME = {
+  ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg", ".mov": "video/quicktime", ".avi": "video/x-msvideo",
+  ".pdf": "application/pdf", ".zip": "application/zip",
+  ".txt": "text/plain", ".csv": "text/csv", ".xml": "application/xml",
+  ".doc": "application/msword", ".ppt": "application/vnd.ms-powerpoint",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
 const resolveEffectiveMimetype = (originalname, reportedMimetype) => {
   const ext = path.extname(originalname).toLowerCase();
-  return CODE_EXT_TO_MIME[ext] || reportedMimetype;
+  if (CODE_EXT_TO_MIME[ext]) return CODE_EXT_TO_MIME[ext];
+  if (!reportedMimetype || reportedMimetype === "application/octet-stream") return EXT_TO_MIME[ext] || reportedMimetype;
+  return reportedMimetype;
 };
+
+// The folder a file sits in, with just the fields the access rules need. One small
+// indexed lookup, and only for files that actually belong to a folder.
+const PARENT_FIELDS = "visibility shareToken tokenExpiresAt encrypted manageKeyHash";
+const loadParentFolder = async (file) => (file?.folderId ? Folder.findById(file.folderId, PARENT_FIELDS) : null);
 
 // ── Upload buffer to Supabase Storage ─────────────────────────────────────
 const uploadToSupabase = async (buffer, originalname, mimetype) => {
@@ -204,7 +234,7 @@ export const uploadFile = async (req, res) => {
         // vault's own current, unexpired share token must accompany the upload
         // (?token= or X-Share-Token) — otherwise anyone could drop junk
         // ciphertext into somebody else's vault.
-        if (!canAccessFolder(req, vaultFolder)) {
+        if (!canMutateFolder(req, vaultFolder)) {
           return res.status(403).json({ message: "This vault is private — a valid share token is required to upload into it" });
         }
       }
@@ -216,7 +246,9 @@ export const uploadFile = async (req, res) => {
       );
       filePath = result.filePath;
 
+      const manageKey = newManageKey();
       const file = await withTokenRetry(() => File.create({
+        manageKeyHash: hashManageKey(manageKey),
         originalName: "Encrypted file", // placeholder; the real name only exists as ciphertext below
         fileUrl:      result.publicUrl,
         filePath:     result.filePath,
@@ -243,7 +275,7 @@ export const uploadFile = async (req, res) => {
         await vaultFolder.save();
       }
 
-      return res.status(201).json({ message: "Uploaded (end-to-end encrypted)!", file: toClientFile(file) });
+      return res.status(201).json({ message: "Uploaded (end-to-end encrypted)!", file: toClientFile(file), manageKey });
     }
 
     // ── Ordinary upload — unchanged ─────────────────────────────────────────
@@ -252,6 +284,12 @@ export const uploadFile = async (req, res) => {
     // and use it consistently everywhere below instead of the raw claim.
     const effectiveMimetype = resolveEffectiveMimetype(req.file.originalname, req.file.mimetype);
 
+    // The multer filter lets application/octet-stream through for the encrypted
+    // path. A plain upload must resolve to one of the allowed, content-verifiable
+    // types — an unknown binary is not a type, whatever it calls itself.
+    if (!Object.hasOwn(MAGIC_BYTES, effectiveMimetype)) {
+      return res.status(400).json({ message: "That file type isn't supported" });
+    }
     if (!verifyMagicBytes(req.file.buffer, effectiveMimetype)) {
       return res.status(400).json({
         message: `File content doesn't match its declared type (${effectiveMimetype}) — upload rejected`,
@@ -286,7 +324,9 @@ export const uploadFile = async (req, res) => {
 
     // Explicitly generate shareToken — don't rely on schema default,
     // which can silently fail on some Mongoose versions with sparse unique indexes.
+    const manageKey = newManageKey();
     const file = await withTokenRetry(() => File.create({
+      manageKeyHash: hashManageKey(manageKey),
       originalName: sanitizeOriginalName(req.file.originalname),
       fileUrl:      result.publicUrl,
       filePath:     result.filePath,
@@ -297,7 +337,7 @@ export const uploadFile = async (req, res) => {
       visibility:   "public",
     }));
 
-    res.status(201).json({ message: "Uploaded!", file: toClientFile(file) });
+    res.status(201).json({ message: "Uploaded!", file: toClientFile(file), manageKey });
   } catch (e) {
     if (filePath) {
       await supabase.storage.from(BUCKET).remove([filePath]).catch(() => {});
@@ -366,7 +406,9 @@ export const createLink = async (req, res) => {
     const mirrored = safeImage ? await mirrorLinkImage(safeImage) : null;
     mirroredPath = mirrored ? mirrored.path : null;
 
+    const manageKey = newManageKey();
     const file = await withTokenRetry(() => File.create({
+      manageKeyHash:   hashManageKey(manageKey),
       itemType:        "link",
       originalName:    title,
       linkUrl:         parsed.toString(),
@@ -380,7 +422,7 @@ export const createLink = async (req, res) => {
       visibility:      visibility === "private" ? "private" : "public",
     }));
 
-    res.status(201).json({ message: "Link added!", file: toClientFile(file) });
+    res.status(201).json({ message: "Link added!", file: toClientFile(file), manageKey });
   } catch (e) {
     if (mirroredPath) await supabase.storage.from(BUCKET).remove([mirroredPath]).catch(() => {}); // don't orphan the thumbnail
     serverError(res, e);
@@ -475,10 +517,11 @@ export const getSingleFile = async (req, res) => {
     // Private + unencrypted: bare id access used to work forever, even after
     // the token expired or was regenerated. Now it needs the item's current
     // token. See middleware/auth.js for why encrypted files are exempt.
-    if (!canAccessFile(req, file)) {
+    const folder = await loadParentFolder(file);
+    if (!canReadFile(req, file, folder)) {
       return res.status(403).json({ message: "This file is private — a valid share token is required" });
     }
-    res.status(200).json({ file: toClientFile(file) });
+    res.status(200).json({ file: toClientFile(file, { hideStorage: folder?.visibility === "private" }) });
   } catch (e) { serverError(res, e); }
 };
 
@@ -494,7 +537,7 @@ export const renameFile = async (req, res) => {
     // private one needs its own current, unexpired share token. This used
     // to be completely unchecked here.
     if (!canMutateFile(req, existing)) {
-      return res.status(403).json({ message: "This file is private — a valid share token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(existing) });
     }
     // The real name of an encrypted file only exists as ciphertext the server
     // can't read — writing a plaintext name here would leak exactly the
@@ -534,7 +577,7 @@ export const setVisibility = async (req, res) => {
     const existing = await File.findById(req.params.id);
     if (!existing) return res.status(404).json({ message: "Not found" });
     if (!canMutateFile(req, existing)) {
-      return res.status(403).json({ message: "This file is private — a valid share token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(existing) });
     }
 
     if (visibility === "public") {
@@ -615,21 +658,56 @@ const INLINE_SAFE_TYPES = new Set([
   "video/mp4", "video/webm", "video/ogg", "video/quicktime", "video/x-msvideo",
   "application/pdf",
 ]);
+// Storage is a different host: never let one slow response hold a request open
+// forever. This bounds time-to-first-byte only; the body streams under normal
+// backpressure.
+const UPSTREAM_TIMEOUT_MS = 15_000;
+// Only a single, simple byte range is forwarded (that's all <video>/PDF viewers send).
+const SINGLE_RANGE = /^bytes=\d*-\d*$/;
+
 const streamFile = async (req, res, disposition) => {
   const file = await File.findById(req.params.id);
   if (!file) return res.status(404).json({ message: "Not found" });
-  // Same rule as getSingleFile: a private, unencrypted file's bytes now
-  // require that file's own current, unexpired token — this was the actual
-  // hole that let a leaked/old _id keep downloading a "private" file
-  // forever, expiry and token regeneration notwithstanding.
-  if (!canAccessFile(req, file)) {
+  // Same rule as getSingleFile: a private, unencrypted file's bytes need that
+  // file's own current, unexpired token; an encrypted file's ciphertext needs its
+  // token (or its vault's); a public file inside a private folder needs the
+  // folder's. See canReadFile in middleware/auth.js.
+  const folder = await loadParentFolder(file);
+  if (!canReadFile(req, file, folder)) {
     return res.status(403).json({ message: "This file is private — a valid share token is required" });
   }
 
   const sourceUrl = file.fileUrl || file.cloudinaryUrl;
   if (!sourceUrl) return res.status(404).json({ message: "File URL missing" });
 
-  const response = await fetch(sourceUrl);
+  // One AbortController ties the storage request to THIS client's connection:
+  // if the browser goes away (closed tab, seek in a video, navigation) we stop
+  // pulling bytes from storage immediately instead of downloading the rest of a
+  // large file into the void. 'close' also fires after a normal finish — then
+  // there is nothing left to abort.
+  const controller = new AbortController();
+  const abortUpstream = () => controller.abort();
+  res.once("close", abortUpstream);
+  const timer = setTimeout(abortUpstream, UPSTREAM_TIMEOUT_MS);
+
+  const upstreamHeaders = {
+    // fetch() transparently decompresses; asking for identity keeps the upstream
+    // Content-Length equal to what we actually send (a mismatch truncates the body).
+    "Accept-Encoding": "identity",
+  };
+  const range = req.headers?.range;
+  if (typeof range === "string" && SINGLE_RANGE.test(range)) upstreamHeaders.Range = range;
+
+  let response;
+  try {
+    response = await fetch(sourceUrl, { signal: controller.signal, headers: upstreamHeaders });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (response.status === 416) {
+    res.setHeader("Content-Range", response.headers.get("content-range") || "bytes */*");
+    return res.status(416).end();
+  }
   if (!response.ok) throw new Error(`Storage returned ${response.status}`);
   if (!response.body) throw new Error("Empty response body from storage");
 
@@ -650,17 +728,26 @@ const streamFile = async (req, res, disposition) => {
   // can't script our origin anyway; everything else gets a full sandbox.
   if (mime !== "application/pdf") res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
 
+  // Range support: lets video seek and PDF viewers fetch pages without
+  // downloading the whole file first.
+  res.setHeader("Accept-Ranges", "bytes");
+  if (response.status === 206) {
+    res.status(206);
+    const cr = response.headers.get("content-range");
+    if (cr) res.setHeader("Content-Range", cr);
+  }
   const cl = response.headers.get("content-length");
   if (cl) res.setHeader("Content-Length", cl);
-  // Token-gated bytes must not sit in shared caches after the token is revoked.
-  res.setHeader("Cache-Control", file.visibility === "private" ? "private, no-store" : "public, max-age=3600");
+  // Token-gated bytes must not sit in shared caches after the token is revoked —
+  // and that includes a public file that lives in a private folder.
+  const gated = file.visibility === "private" || file.encrypted || folder?.visibility === "private";
+  res.setHeader("Cache-Control", gated ? "private, no-store" : "public, max-age=3600");
 
-  const stream = Readable.fromWeb(response.body);
-  stream.on("error", (err) => {
-    if (!res.headersSent) serverError(res, err);
-    else res.destroy();
+  // pipeline() (unlike a bare .pipe()) tears the source down when the client
+  // disconnects, so no socket or buffer is left dangling on either side.
+  pipeline(Readable.fromWeb(response.body), res, (err) => {
+    if (err && !res.headersSent) serverError(res, err);
   });
-  stream.pipe(res);
 };
 
 // ── PREVIEW ────────────────────────────────────────────────────────────────
@@ -689,7 +776,7 @@ export const deleteFile = async (req, res) => {
     // Tolerates an EXPIRED token (still must be the current one) so an owner can
     // always remove their own file — see canDeleteFile in middleware/auth.js.
     if (!canDeleteFile(req, file)) {
-      return res.status(403).json({ message: "This file is private — a valid share token is required" });
+      return res.status(403).json({ message: mutationDeniedMessage(file) });
     }
 
     // Order matters: the DB record goes FIRST, the storage object AFTER. If the
@@ -744,26 +831,29 @@ export const downloadFilesZip = async (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.slice(0, 200) : [];
     if (!ids.length) return res.status(400).json({ message: "No file IDs provided" });
 
-    const files = await File.find({
+    const found = await File.find({
       _id: { $in: ids },
       visibility: { $ne: "private" },
       encrypted: { $ne: true },
       itemType: "file",
     });
+    // A file kept in a PRIVATE folder is only "public" in name — it is hidden from
+    // the gallery, and its bytes need that folder's token. This endpoint takes bare
+    // ids, so it must not hand such files out (use the folder's own ZIP instead).
+    const folderIds = [...new Set(found.filter((f) => f.folderId).map((f) => String(f.folderId)))];
+    const privateFolders = folderIds.length
+      ? new Set((await Folder.find({ _id: { $in: folderIds }, visibility: "private" }, "_id")).map((f) => String(f._id)))
+      : new Set();
+    const files = found.filter((f) => !f.folderId || !privateFolders.has(String(f.folderId)));
     if (!files.length) return res.status(404).json({ message: "No downloadable files found for the given IDs" });
+
+    const tooBig = checkZipLimits(files);
+    if (tooBig) return res.status(413).json({ message: tooBig });
 
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="cryptex-selected-${Date.now()}.zip"`);
 
-    const archive = new ZipArchive({ zlib: { level: 6 } });
-    archive.on("error", (err) => {
-      if (!res.headersSent) serverError(res, err);
-      else res.destroy();
-    });
-    archive.pipe(res);
-
-    await appendFilesToZip(archive, files);
-    await archive.finalize();
+    await streamZip(res, files);
   } catch (e) {
     if (!res.headersSent) serverError(res, e);
   }

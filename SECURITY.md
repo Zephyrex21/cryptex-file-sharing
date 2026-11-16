@@ -33,13 +33,27 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 3. **Whoever has the full link has the file.** The key *is* the capability. Send the link over a channel you trust;
    chat apps, email, clipboard managers and browser history may keep copies. There is no per-recipient revocation —
    delete the file to revoke.
-4. **Ciphertext of encrypted files is downloadable by anyone who knows the file id** (the token does not gate it).
-   Confidentiality rests entirely on the key. Size and upload time are visible to the server.
+4. **Ciphertext is gated by the share token, not by the key.** An encrypted file's bytes are only served to a request
+   carrying its current, unexpired token (a vault file: the vault's token), so expiring or regenerating the link really
+   does cut off server access ✔. This is *not* revocation of a key someone already has — the key can't be changed, and a
+   vault key is shared by all its files. Size and upload time are visible to the server. A view limit counts how often a
+   link is *opened*, not how many follow-up requests that view makes.
 5. **Integrity of *which* ciphertext goes with *which* name is not bound** (tracked in `tests/cryptoAudit.test.js`).
    A party who can write the database could swap two files' encrypted names, or substitute one file's ciphertext for
    another *within the same vault/key*. They cannot read or forge content. *Planned: AAD-bound format v2.*
 6. Endpoint malware, shoulder-surfing and screenshots are out of scope.
 7. **A passphrase on top of the link** (so link-alone is not enough) is not implemented yet.
+
+## Access control hardening (audit fixes)
+| Threat | Result |
+|---|---|
+| Upload an arbitrary binary as `application/octet-stream` to dodge the file-type allowlist | Rejected: plain uploads must resolve to an allowed, content-verified type; the content check fails closed ✔ |
+| Read a file in a *private folder* by its bare id / old URL | Needs the folder's current token; storage URLs are never listed for those files and are rotated when a file goes behind a private folder ✔ |
+| Keep reading an encrypted file after its link expired or was regenerated | Ciphertext needs the current token ✔ |
+| Delete, rename or privatise (and take the only new token of) someone else's *public* item | Needs the creator's manage key; only a hash is stored ✔ |
+| Deleting a private folder spilled its files into the public gallery | Its files become private instead ✔ |
+| Batch-ZIP of files that sit in a private folder | Excluded ✔ |
+| Unbounded ZIP / abandoned downloads holding storage connections open | Entries stream one at a time, abort when the client disconnects, and are capped ✔ |
 
 ## Reporting
 Please open a private security advisory on the GitHub repository rather than a public issue.

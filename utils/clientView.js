@@ -24,10 +24,15 @@ const isOurImage = (url, origin) => {
   try { return new URL(url).origin === origin; } catch { return false; }
 };
 
-export const toClientFile = (doc) => {
+// `hideStorage` is for a file served as part of a PRIVATE folder: the file itself
+// may be marked public (that only keeps it out of the gallery), but its storage
+// URL must not be handed out — bytes go through the token-checked routes so that
+// revoking the folder's token really revokes access.
+export const toClientFile = (doc, { hideStorage = false } = {}) => {
   const o = plain(doc);
   if (o && typeof o === "object") {
-    if (o.visibility === "private") for (const k of PRIVATE_HIDDEN) delete o[k];
+    delete o.manageKeyHash; // belt and braces: the schema transform already drops it
+    if (hideStorage || o.visibility === "private") for (const k of PRIVATE_HIDDEN) delete o[k];
     const origin = storageOrigin();
     if (o.linkImage && origin && !isOurImage(o.linkImage, origin)) delete o.linkImage;
   }
@@ -39,8 +44,10 @@ export const toClientFile = (doc) => {
 export const toClientFolder = (folder) => {
   if (!folder) return folder;
   const o = typeof folder.toJSON === "function" ? folder.toJSON() : { ...folder };
+  delete o.manageKeyHash;
+  const hideStorage = o.visibility === "private";
   if (Array.isArray(o.files)) {
-    o.files = o.files.map((f) => (f && typeof f === "object" && !f._bsontype && f.visibility !== undefined ? toClientFile(f) : f));
+    o.files = o.files.map((f) => (f && typeof f === "object" && !f._bsontype && f.visibility !== undefined ? toClientFile(f, { hideStorage }) : f));
   }
   return o;
 };
