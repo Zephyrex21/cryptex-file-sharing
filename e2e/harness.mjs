@@ -54,7 +54,15 @@ async function route(method, urlStr, init = {}) {
     headers: Object.fromEntries(Object.entries(init.headers || {}).map(([k, v]) => [k.toLowerCase(), v])),
     body: init.body ? JSON.parse(init.body) : {},
   };
-  db.log.push(`${method} ${url.pathname}${url.search}`);
+  // Tokens now travel in HEADERS, so the request log shows them as a suffix
+  // (" | share=… source=… file=… manage") — and a token left in the URL would still
+  // show up in the URL part, which scenarios assert never happens for fetch().
+  const hdrs = [];
+  if (req.headers["x-share-token"]) hdrs.push(`share=${req.headers["x-share-token"]}`);
+  if (req.headers["x-source-token"]) hdrs.push(`source=${req.headers["x-source-token"]}`);
+  if (req.headers["x-file-token"]) hdrs.push(`file=${req.headers["x-file-token"]}`);
+  if (req.headers["x-manage-key"]) hdrs.push("manage"); // the key itself is never logged
+  db.log.push(`${method} ${url.pathname}${url.search}${hdrs.length ? " | " + hdrs.join(" ") : ""}`);
   let m;
 
   // ---- files ----

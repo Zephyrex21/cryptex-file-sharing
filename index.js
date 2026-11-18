@@ -1,5 +1,6 @@
 import express from "express";
 import compression from "compression";
+import { cspHeaders } from "./utils/csp.js";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -12,6 +13,7 @@ import File from "./models/File.js";
 import Folder from "./models/Folder.js";
 import supabase from "./config/supabase.js";
 import { purgeExpiredPrivateFiles } from "./utils/purgeExpired.js";
+import { migrateLegacyTokens } from "./utils/migrateLegacyTokens.js";
 
 const require = createRequire(import.meta.url);
 const openapiSpec = require("./openapi.json");
@@ -25,7 +27,12 @@ const PORT = process.env.PORT || 3000;
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
 
-connectDB();
+// Background, best-effort: give any pre-token legacy documents a token (see the
+// util for why this no longer happens inside GET handlers).
+connectDB()
+  .then(() => migrateLegacyTokens({ File, Folder }))
+  .then((n) => { if (n) console.log(`🔑 Assigned share tokens to ${n} legacy item(s)`); })
+  .catch((e) => console.warn(`Legacy-token migration skipped: ${e.message}`));
 
 // Behind a reverse proxy / PaaS (Render, Heroku, nginx, Cloudflare...) every
 // request arrives from the proxy's IP, so every per-IP rate limit in this app
@@ -65,9 +72,8 @@ app.use((req, res, next) => {
   }
   // Clickjacking protection — this app has no legitimate reason to ever be framed.
   res.setHeader("X-Frame-Options", "DENY");
-  // No <base>/forms are used, so pinning them costs nothing and removes two
-  // injection pivots. (A full script-src policy needs the inline handlers gone.)
-  res.setHeader("Content-Security-Policy", "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'");
+  // Content-Security-Policy (see utils/csp.js for what it allows and why).
+  for (const [name, value] of cspHeaders(req.path, process.env.CSP_REPORT_ONLY === "true")) res.setHeader(name, value);
   // Stops browsers from "sniffing" a file's real content and overriding the
   // Content-Type we declare — relevant since uploaded-file MIME types
   // ultimately come from the client at upload time.

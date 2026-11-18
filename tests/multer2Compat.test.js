@@ -11,9 +11,9 @@ vi.mock("../config/supabase.js", () => ({
     move: async () => ({ error: null }), remove: async () => ({ error: null }),
   }) } },
 }));
-vi.mock("../models/File.js", () => ({ default: { create: vi.fn(async (d) => ({ _id: "f1", ...d })), findById: vi.fn() } }));
+vi.mock("../models/File.js", () => ({ default: { create: vi.fn(async (d) => ({ _id: "f1", ...d })), findById: vi.fn(), deleteOne: vi.fn() } }));
 vi.mock("../models/Folder.js", () => ({
-  default: { findById: vi.fn(async () => ({ _id: "v1", encrypted: true, visibility: "private", shareToken: "vaulttok", tokenExpiresAt: null, files: [], save: async () => {} })) },
+  default: { updateOne: vi.fn(async () => ({})), findById: vi.fn(async () => ({ _id: "v1", encrypted: true, visibility: "private", shareToken: "vaulttok", tokenExpiresAt: null, files: [], save: async () => {} })) },
 }));
 
 let srv, base;
@@ -47,16 +47,16 @@ describe("real multipart through the real router (multer 2)", () => {
   });
   it("vault-attack from the audit: bracket-operator vaultFolderId → 400", async () => {
     const fd = new FormData();
-    fd.append("encrypted", "true"); fd.append("iv", "a"); fd.append("encryptedName", "b"); fd.append("encryptedNameIV", "c");
-    fd.append("encryptedMimeType", "d"); fd.append("encryptedMimeTypeIV", "e");
+    fd.append("encrypted", "true"); fd.append("iv", "AAAAAAAAAAAAAAAA"); fd.append("encryptedName", "Ym9keQ=="); fd.append("encryptedNameIV", "AAAAAAAAAAAAAAAA");
+    fd.append("encryptedMimeType", "Ym9keQ=="); fd.append("encryptedMimeTypeIV", "AAAAAAAAAAAAAAAA");
     fd.append("vaultFolderId[$gt]", "000000000000000000000000");
     fd.append("file", new Blob(["cipher"], { type: "application/octet-stream" }), "e.bin");
     expect((await post(fd)).status).toBe(400);
   });
   const vaultForm = () => {
     const fd = new FormData();
-    fd.append("encrypted", "true"); fd.append("iv", "a"); fd.append("encryptedName", "b"); fd.append("encryptedNameIV", "c");
-    fd.append("encryptedMimeType", "d"); fd.append("encryptedMimeTypeIV", "e"); fd.append("vaultFolderId", "v1");
+    fd.append("encrypted", "true"); fd.append("iv", "AAAAAAAAAAAAAAAA"); fd.append("encryptedName", "Ym9keQ=="); fd.append("encryptedNameIV", "AAAAAAAAAAAAAAAA");
+    fd.append("encryptedMimeType", "Ym9keQ=="); fd.append("encryptedMimeTypeIV", "AAAAAAAAAAAAAAAA"); fd.append("vaultFolderId", "v1");
     fd.append("file", new Blob(["cipher"], { type: "application/octet-stream" }), "e.bin");
     return fd;
   };

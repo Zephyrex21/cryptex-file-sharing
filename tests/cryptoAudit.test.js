@@ -13,10 +13,10 @@ const appJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
 const start = appJs.indexOf("function buf2b64url(buf)");
 const endFn = appJs.indexOf("async function decryptString");
 const end = appJs.indexOf("\n}\n", endFn) + 3;
-const C = new Function("crypto", "btoa", "atob", "TextEncoder", "TextDecoder",
+const C = new Function("crypto", "btoa", "atob", "TextEncoder", "TextDecoder", "Blob",
   appJs.slice(start, end) +
-  ";return {genAesKey,exportKeyB64url,importKeyB64url,encryptBuffer,decryptBuffer,encryptString,decryptString,b64url2buf,b642buf,buf2b64};"
-)(crypto, globalThis.btoa, globalThis.atob, TextEncoder, TextDecoder);
+  ";return {genAesKey,exportKeyB64url,importKeyB64url,encryptBuffer,decryptBuffer,encryptString,decryptString,b64url2buf,b642buf,buf2b64,encryptFileChunked,decryptChunkedBlob,decryptFileResponse,encryptedSizeOf,chunkAad,ENC_CHUNK_BYTES,ENC_RECORD_BYTES};"
+)(crypto, globalThis.btoa, globalThis.atob, TextEncoder, TextDecoder, Blob);
 
 const bytes = (n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536))); return b; };
 const rejects = async (p) => { try { await p; } catch { return true; } return false; };
@@ -150,5 +150,96 @@ describe("links keep their key", () => {
   it("the key is read from the fragment and scrubbed from the address bar once it has been used", () => {
     expect(appJs).toMatch(/new URLSearchParams\(window\.location\.hash\.slice\(1\)\)\.get\('key'\)/);
     expect(appJs).toMatch(/function scrubKeyFromUrl\(\)\{[^}]*history\.replaceState/);
+  });
+});
+
+// ───────────────────────── chunked format (v2) ─────────────────────────
+describe("chunked encryption (v2) — large files without holding them in memory three times", () => {
+  const CH = C.ENC_CHUNK_BYTES, REC = C.ENC_RECORD_BYTES;
+  const fileOf = (u8) => new Blob([u8]);
+  const bytesOfBlob = async (b) => new Uint8Array(await b.arrayBuffer());
+  const seal = async (k, u8) => C.encryptFileChunked(k, fileOf(u8));
+  const open = async (k, blob, ver = 2) => bytesOfBlob(await C.decryptFileResponse(k, { arrayBuffer: () => blob.arrayBuffer(), blob: async () => blob }, { encVersion: ver }, "application/octet-stream"));
+  const cipherBytes = async (blob) => bytesOfBlob(blob);
+  const fromBytes = (u8) => new Blob([u8]);
+
+  it("round-trips every boundary: empty, 1 byte, one chunk ± 1, exact multiples, multi-chunk", async () => {
+    const k = await C.genAesKey();
+    for (const n of [0, 1, CH - 1, CH, CH + 1, 2 * CH, 2 * CH + 17, 5 * CH + 3]) {
+      const plain = bytes(n);
+      const sealed = await seal(k, plain);
+      expect(Buffer.from(await open(k, sealed)).equals(Buffer.from(plain))).toBe(true); // .equals: deep-equality on MiB buffers is very slow
+    }
+  }, 60000);
+
+  it("ciphertext size is exactly what the upload-size check and the server expect", async () => {
+    const k = await C.genAesKey();
+    for (const n of [CH + 1, 2 * CH, 3 * CH + 5]) {
+      expect((await seal(k, bytes(n))).size).toBe(C.encryptedSizeOf(n));
+    }
+    expect(C.encryptedSizeOf(100)).toBe(116);                 // ≤ 1 MiB stays v1: +16
+    expect(C.encryptedSizeOf(CH)).toBe(CH + 16);
+    expect(C.encryptedSizeOf(CH + 1)).toBe(CH + 1 + 2 * 28);  // two records
+  }, 30000);
+
+  it("does not contain the plaintext, and every record has its own IV", async () => {
+    const k = await C.genAesKey();
+    const marker = new TextEncoder().encode("TOP-SECRET-PLAINTEXT-MARKER");
+    const plain = new Uint8Array(3 * CH); plain.set(marker, 10); plain.set(marker, CH + 10);
+    const ct = await cipherBytes(await seal(k, plain));
+    expect(Buffer.from(ct).includes(Buffer.from(marker))).toBe(false);
+    const ivs = new Set(); for (let i = 0; i < 3; i++) ivs.add(Buffer.from(ct.subarray(i * REC, i * REC + 12)).toString("hex"));
+    expect(ivs.size).toBe(3);
+  }, 30000);
+
+  it("tampering with ANY byte (IV, ciphertext, tag) is detected", async () => {
+    const k = await C.genAesKey();
+    const ct = await cipherBytes(await seal(k, bytes(2 * CH + 100)));
+    for (const pos of [0, 11, 12, 500, CH + 27, REC, REC + 30, ct.length - 1]) {
+      const bad = ct.slice(); bad[pos] ^= 1;
+      expect(await rejects(open(k, fromBytes(bad)))).toBe(true);
+    }
+  }, 60000);
+
+  it("reordering, duplicating, dropping or appending records is detected (index + last-flag are authenticated)", async () => {
+    const k = await C.genAesKey();
+    const ct = await cipherBytes(await seal(k, bytes(3 * CH))); // 3 full records
+    const rec = (i) => ct.subarray(i * REC, (i + 1) * REC);
+    const cat = (...p) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let off = 0; for (const x of p) { o.set(x, off); off += x.length; } return o; };
+    expect(await rejects(open(k, fromBytes(cat(rec(1), rec(0), rec(2)))))).toBe(true);   // swapped
+    expect(await rejects(open(k, fromBytes(cat(rec(0), rec(0), rec(2)))))).toBe(true);   // duplicated
+    expect(await rejects(open(k, fromBytes(cat(rec(0), rec(1)))))).toBe(true);           // truncated at a record boundary
+    expect(await rejects(open(k, fromBytes(cat(rec(0), rec(2)))))).toBe(true);           // middle dropped
+    expect(await rejects(open(k, fromBytes(cat(ct, rec(1)))))).toBe(true);               // appended
+    expect(await rejects(open(k, fromBytes(ct.subarray(0, ct.length - 5))))).toBe(true); // cut mid-record
+    expect(await rejects(open(k, fromBytes(new Uint8Array(0))))).toBe(true);             // nothing
+    expect(await rejects(open(k, fromBytes(new Uint8Array(20))))).toBe(true);            // shorter than IV + tag
+  }, 60000);
+
+  it("the wrong key never decrypts", async () => {
+    const sealed = await seal(await C.genAesKey(), bytes(CH + 10));
+    expect(await rejects(open(await C.genAesKey(), sealed))).toBe(true);
+  }, 30000);
+
+  it("decryptFileResponse still opens the ORIGINAL single-blob format (every file stored before v2 keeps working)", async () => {
+    const k = await C.genAesKey();
+    const plain = bytes(5000);
+    const { ciphertext, ivB64 } = await C.encryptBuffer(k, plain);
+    const out = await C.decryptFileResponse(k, { arrayBuffer: async () => ciphertext }, { encryptionIV: ivB64 }, "image/png");
+    expect(out.type).toBe("image/png");
+    expect(Buffer.from(await out.arrayBuffer())).toEqual(Buffer.from(plain));
+  });
+
+  it("works with a response that only offers arrayBuffer() (no blob())", async () => {
+    const k = await C.genAesKey();
+    const plain = bytes(CH + 50);
+    const sealed = await seal(k, plain);
+    const out = await C.decryptFileResponse(k, { arrayBuffer: () => sealed.arrayBuffer() }, { encVersion: 2 }, "text/plain");
+    expect(Buffer.from(await out.arrayBuffer()).equals(Buffer.from(plain))).toBe(true);
+  }, 30000);
+
+  it("the authenticated-data layout is stable: 'CX2' + last flag + big-endian index", () => {
+    expect(Array.from(C.chunkAad(0, false))).toEqual([0x43, 0x58, 0x32, 0, 0, 0, 0, 0]);
+    expect(Array.from(C.chunkAad(258, true))).toEqual([0x43, 0x58, 0x32, 1, 0, 0, 1, 2]);
   });
 });

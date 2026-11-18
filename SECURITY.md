@@ -6,6 +6,11 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 ## How it works
 - The browser generates a random **AES-256-GCM** key (Web Crypto, `crypto.subtle.generateKey`), encrypts the file,
   its name and its MIME type (each with its **own random 96-bit IV**) and uploads only ciphertext + IVs.
+- **Two content formats.** Files up to 1 MiB are one AES-GCM blob (v1). Larger files are encrypted in 1 MiB **records**
+  (v2): `IV(12) | AES-GCM(chunk)`, a fresh random IV per record, and each record's authenticated data binds its **index**
+  and a **last-record flag** — so reordering, duplicating, dropping or appending records (including truncating at a
+  record boundary) fails the tag check. This keeps browser memory near one chunk instead of ~3× the file. Every file
+  stored in v1 still decrypts.
 - The key travels only inside the share link's **`#fragment`** — browsers never send the fragment in an HTTP
   request, so it is absent from the server, its logs, Supabase, proxies and `Referer` headers
   (`Referrer-Policy: no-referrer` is also set).
@@ -27,9 +32,12 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 ## What is NOT protected (read this)
 1. **A malicious or hacked *web server* can serve modified JavaScript** that reads the key in your browser. This is
    inherent to any web-based E2EE tool. The code is open source; for high-stakes use, run your own instance.
-2. **XSS in the app = key theft.** The current CSP sets `frame-ancestors`, `object-src`, `base-uri`, `form-action`
-   but **no `script-src`**, because the UI still uses inline `onclick` handlers. All user-visible decrypted text is
-   escaped, but a `script-src` policy would be a second line of defence. *Planned: remove inline handlers, add CSP.*
+2. **CSP is strict except for inline event handlers.** Pages send `default-src 'self'; script-src 'self'; connect-src 'self'` (plus
+   `frame-ancestors/object-src/base-uri/form-action` pins), so an injected `<script>` or a script from another host is
+   blocked and injected code can't send data to another host. The UI still uses inline `onclick="…"` handlers, so
+   `script-src-attr 'unsafe-inline'` remains: an injected *inline handler* (e.g. `<img onerror>`) would still run. All
+   user-visible decrypted text is escaped. *Planned: move the handlers to `addEventListener` and drop `script-src-attr`.*
+   Set `CSP_REPORT_ONLY=true` to trial the strict policy without enforcing it. `/api-docs` (Swagger) keeps only the base rules.
 3. **Whoever has the full link has the file.** The key *is* the capability. Send the link over a channel you trust;
    chat apps, email, clipboard managers and browser history may keep copies. There is no per-recipient revocation —
    delete the file to revoke.
@@ -54,6 +62,13 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 | Deleting a private folder spilled its files into the public gallery | Its files become private instead ✔ |
 | Batch-ZIP of files that sit in a private folder | Excluded ✔ |
 | Unbounded ZIP / abandoned downloads holding storage connections open | Entries stream one at a time, abort when the client disconnects, and are capped ✔ |
+| Guessing *any* valid share token (6 chars ≈ 2.2 billion) | New tokens are 10 chars (≈ 3.6 quadrillion); old ones keep working ✔ |
+| Memory exhaustion with thousands of junk multipart fields; chunked bodies skipping the size pre-check | `files:1, fields:10, parts:12, fieldSize:8 KB`; a `Content-Length` is required (411) ✔ |
+| Junk / oversized encrypted metadata stored in the database | Shape-validated: base64, 12-byte IVs, capped lengths, whole v2 records ✔ |
+| DNS rebinding in link previews (public for the check, private for the connection) | The check *is* the connection: a validating `lookup` hook is used by the socket ✔ |
+| An uploaded `.html`/`.svg`/`.js` rendering as a page on the storage domain | Stored as `text/plain`; the real type stays in the database ✔ |
+| Share tokens in URLs / access logs | Every `fetch()` sends them as headers; only links, `<img>`/`<video>` and downloads (which can't set headers) still use `?token=` ✔ |
+| Reordering / truncating / appending chunks of a large encrypted file | Chunk index and a last-chunk flag are authenticated per record ✔ |
 
 ## Reporting
 Please open a private security advisory on the GitHub repository rather than a public issue.

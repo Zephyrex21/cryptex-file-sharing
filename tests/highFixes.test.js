@@ -284,11 +284,19 @@ describe("H6 — upload memory/storage abuse backstops", () => {
       guard(guardReq(1000 + 1024 * 1024 + 1), r, next);
       expect(statusOf(r)).toBe(413); expect(next).not.toHaveBeenCalled(); expect(guard.inFlight()).toBe(0);
     });
-    it("within limit, or no content-length (chunked) → passes through", () => {
+    it("within the limit → passes through", () => {
       const guard = createUploadGuard({ maxConcurrent: 4, maxFileBytes: 1000 });
       const next = vi.fn();
-      guard(guardReq(1000), mockRes(), next); guard(guardReq(undefined), mockRes(), next);
-      expect(next).toHaveBeenCalledTimes(2);
+      guard(guardReq(1000), mockRes(), next);
+      expect(next).toHaveBeenCalledTimes(1);
+    });
+    it("no Content-Length (chunked) or a nonsense one → 411 before any body is buffered (NaN > limit used to slip through)", () => {
+      const guard = createUploadGuard({ maxConcurrent: 4, maxFileBytes: 1000 });
+      for (const headers of [{}, { "transfer-encoding": "chunked" }, { "content-length": "abc" }, { "content-length": "0" }, { "content-length": "-5" }]) {
+        const next = vi.fn(); const r = mockRes();
+        guard({ headers }, r, next);
+        expect(statusOf(r)).toBe(411); expect(next).not.toHaveBeenCalled(); expect(guard.inFlight()).toBe(0);
+      }
     });
   });
 

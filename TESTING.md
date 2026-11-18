@@ -172,7 +172,7 @@ Everything below this point is still a manual walkthrough in a real browser.
 - [ ] The 3-step encryption flow on the homepage stacks vertically with a
       rotated arrow between steps, rather than staying side-by-side
 
-## 6-character tokens + My Shares (this round)
+## Share tokens + My Shares
 
 - [ ] Make a file private — the token shown is 6 characters (lowercase letters
       and digits), and the **Copy link** / **QR** buttons still work
@@ -287,3 +287,16 @@ for the full reasoning.
 
 If anything on this list doesn't do what it says, that's the most useful
 possible bug report you could give me — exact item + what actually happened.
+
+## Medium-severity hardening (manual checks)
+
+- [ ] Upload an encrypted file larger than 1 MiB (e.g. 20 MB), open its link in another browser, unlock with the key and
+      download it — the content is identical. Upload and unlock should not spike the tab's memory the way they used to.
+- [ ] An encrypted file uploaded *before* this round (single-blob format) still unlocks and downloads
+- [ ] Upload ~100+ files: the gallery shows the first 60 with a **Show more** button; search/filters still see all of them
+- [ ] Open an uploaded `.html` file's raw storage URL: it shows source text, it does not render
+- [ ] Open the DevTools console on `/app` and `/`: no Content-Security-Policy violations while using every feature
+      (upload, preview, encrypted unlock, QR, folders, My Shares). If any appear, set `CSP_REPORT_ONLY=true` and report them
+- [ ] DevTools → Network: `fetch` calls to `/api/...` carry `X-Share-Token` and have no `?token=` in the URL
+- [ ] Download a *public* file: the browser is redirected straight to the storage URL (the file does not stream through your server)
+- [ ] A *private* file's download still streams through your server (its storage URL is never exposed)

@@ -17,12 +17,7 @@
 <meta name="twitter:title" content="Cryptex — End-to-End Encrypted File Sharing"/>
 <meta name="twitter:description" content="Files are encrypted in your browser before upload — the key never touches our server. Zero-knowledge, token-based sharing."/>
 <meta name="twitter:image" content="https://cryptex-file-sharing.onrender.com/og-image.png"/>
-<script>
-// Override the default theme before first paint if the user has a saved
-// preference — avoids a flash of the wrong theme for returning dark-mode users.
-document.documentElement.classList.add('js');
-(function(){try{var s=localStorage.getItem('cv-theme');if(s)document.documentElement.setAttribute('data-theme',s);}catch(e){}})();
-</script>
+<script src="/js/theme-init.js" data-js-class></script>
 <noscript><style>.preloader{display:none!important}</style></noscript>
 <!-- Fonts are self-hosted (see @font-face in shared.css). Preloaded so they arrive with the first paint instead of swapping in after it. -->
 <link rel="preload" href="/fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -172,7 +167,7 @@ document.documentElement.classList.add('js');
         </div>
         <div class="feat-row reveal" style="--fc:var(--blu)">
           <div class="feat-row-ico" style="background:var(--blus)"><svg viewBox="0 0 24 24" style="stroke:var(--blu)"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></div>
-          <div class="feat-row-text"><h3>Token-Based Access</h3><p>Every file and folder gets a short 6-character token — type or paste it to instantly access, no login required.</p></div>
+          <div class="feat-row-text"><h3>Token-Based Access</h3><p>Every file and folder gets a short token — type or paste it to instantly access, no login required.</p></div>
         </div>
         <div class="feat-row reveal" style="--fc:var(--grn)">
           <div class="feat-row-ico" style="background:var(--grns)"><svg viewBox="0 0 24 24" style="stroke:var(--grn)"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></div>

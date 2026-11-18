@@ -1,28 +1,28 @@
 import crypto from "crypto";
 
 // ── Share token generation ───────────────────────────────────────────────────
-// Was a 16-character hex string (64 bits) — cryptographically strong, but
-// nobody can read one out loud or recall it a minute later. Switched to a
-// 6-character token drawn from a 36-character alphabet (0-9, lowercase a-z):
-// 36^6 ≈ 2.18 billion possible values. Lowercase-only avoids the "is that a
-// capital I or a lowercase l" confusion a mixed-case token would introduce,
-// which matters more than raw entropy for something meant to be typed from
-// memory or read over a call.
+// Tokens are drawn from a 36-character alphabet (0-9, lowercase a-z). Lowercase
+// only avoids the "capital I or lowercase l" confusion for something meant to be
+// typed from memory or read over a call.
 //
-// That's a real, deliberate trade-off against the rate limiting every token-
-// checking route already has (30 attempts/minute, shared per IP) — brute-
-// forcing a single token end-to-end from one source is still well into
-// "months, not minutes" territory, but it's not the 64-bit-strength margin
-// the old token had. Fine for a personal share link; worth knowing if this
-// is ever used for something more sensitive than it is today.
+// LENGTH. Tokens used to be 6 characters (36^6 ≈ 2.2 billion). That is fine
+// against one *specific* token behind a 30-attempts-per-minute limit, but a
+// guesser doesn't need a specific one: ANY valid token opens something, so the
+// chance of a hit per guess is (number of private items) / 2.2 billion, and with
+// thousands of items one IP could expect a hit within days. New tokens are now 10
+// characters (36^10 ≈ 3.6 quadrillion — about 1.6 million times harder), still
+// short enough to type. Set TOKEN_LENGTH (6–16) to trade typeability for strength.
 //
-// Existing tokens already in the database (16 hex chars) are untouched and
-// keep working exactly as before — this only applies going forward, to
-// newly-created items or ones that have their token explicitly regenerated.
+// Tokens already in the database (6 chars, or the original 16 hex) are untouched
+// and keep working — this only applies to newly created or regenerated tokens.
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
-const TOKEN_LENGTH = 6;
+const DEFAULT_TOKEN_LENGTH = 10;
+const configuredLength = () => {
+  const n = Number(process.env.TOKEN_LENGTH);
+  return Number.isInteger(n) && n >= 6 && n <= 16 ? n : DEFAULT_TOKEN_LENGTH;
+};
 
-export const generateToken = (length = TOKEN_LENGTH) => {
+export const generateToken = (length = configuredLength()) => {
   let token = "";
   for (let i = 0; i < length; i++) {
     // crypto.randomInt is uniformly distributed (unlike `randomBytes() %

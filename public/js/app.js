@@ -100,6 +100,59 @@ async function decryptBuffer(key,ciphertextBuf,ivB64){
   const iv=new Uint8Array(b642buf(ivB64));
   return crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertextBuf);
 }
+// ── Chunked encryption (format v2) ───────────────────────────────────────────
+// A single AES-GCM call needs the WHOLE file as one buffer — so encrypting or
+// decrypting a 50 MB file held the plaintext, the ciphertext and a Blob copy in
+// memory at once (~150 MB), which crashes tabs on phones. Files over 1 MiB are now
+// encrypted in 1 MiB records:   record = IV(12) | AES-GCM(chunk)  .
+//  • every record has its own fresh random IV (the same rule as everything else here);
+//  • the record's authenticated data binds its INDEX and a LAST-RECORD flag, so a
+//    server (or anyone on the path) can't reorder, duplicate, drop or append records
+//    without the tag check failing — truncating at a record boundary changes which
+//    record is "last", so that fails too;
+//  • memory stays at ~one chunk plus the output, and the browser can keep the Blob
+//    parts off the JS heap.
+// Small files (≤ 1 MiB) keep the original single-blob format (v1) — and every file
+// already stored in v1 still decrypts, via decryptFileResponse() below.
+const ENC_CHUNK_BYTES=1048576,ENC_RECORD_OVERHEAD=28; // 12-byte IV + 16-byte tag
+const ENC_RECORD_BYTES=ENC_CHUNK_BYTES+ENC_RECORD_OVERHEAD;
+function chunkAad(index,isLast){
+  const a=new Uint8Array(8);a[0]=0x43;a[1]=0x58;a[2]=0x32; // "CX2"
+  a[3]=isLast?1:0;new DataView(a.buffer).setUint32(4,index);return a;
+}
+function encryptedSizeOf(plainBytes){ // what the server will receive for a plaintext of this size
+  return plainBytes<=ENC_CHUNK_BYTES?plainBytes+16:plainBytes+ENC_RECORD_OVERHEAD*Math.ceil(plainBytes/ENC_CHUNK_BYTES);
+}
+async function encryptFileChunked(key,file){
+  const total=Math.max(1,Math.ceil(file.size/ENC_CHUNK_BYTES)),parts=[];
+  for(let i=0;i<total;i++){
+    const plain=await file.slice(i*ENC_CHUNK_BYTES,Math.min(file.size,(i+1)*ENC_CHUNK_BYTES)).arrayBuffer();
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:chunkAad(i,i===total-1)},key,plain);
+    parts.push(iv,ct);
+  }
+  return new Blob(parts,{type:'application/octet-stream'});
+}
+async function decryptChunkedBlob(key,blob,type){
+  const size=blob.size;
+  if(size<ENC_RECORD_OVERHEAD||(size%ENC_RECORD_BYTES!==0&&size%ENC_RECORD_BYTES<ENC_RECORD_OVERHEAD))throw new Error('Malformed encrypted file');
+  const total=Math.ceil(size/ENC_RECORD_BYTES),out=[];
+  for(let i=0;i<total;i++){
+    const rec=new Uint8Array(await blob.slice(i*ENC_RECORD_BYTES,Math.min(size,(i+1)*ENC_RECORD_BYTES)).arrayBuffer());
+    out.push(await crypto.subtle.decrypt({name:'AES-GCM',iv:rec.subarray(0,12),additionalData:chunkAad(i,i===total-1)},key,rec.subarray(12)));
+  }
+  return new Blob(out,{type:type||'application/octet-stream'});
+}
+// Decrypts a fetched ciphertext response into a plaintext Blob, whichever format
+// the file was stored in (f.encVersion is 2 for chunked files, absent/1 for the rest).
+async function decryptFileResponse(key,res,f,type){
+  if(f.encVersion===2){
+    const cipher=res.blob?await res.blob():new Blob([await res.arrayBuffer()]);
+    return decryptChunkedBlob(key,cipher,type);
+  }
+  const plain=await decryptBuffer(key,await res.arrayBuffer(),f.encryptionIV);
+  return new Blob([plain],{type:type||'application/octet-stream'});
+}
 async function encryptString(key,str){
   const{ciphertext,ivB64}=await encryptBuffer(key,new TextEncoder().encode(str));
   return{cipherB64:buf2b64(ciphertext),ivB64};
@@ -136,16 +189,35 @@ function manageKeysForRequest(url,init){
   for(const id of ids){const k=store[id];if(k&&!keys.includes(k))keys.push(k);}
   return keys.slice(0,6);
 }
+// Share tokens are capabilities, and a URL is the worst place to keep one: it ends
+// up in server/proxy access logs and browser history. Every fetch() the app makes
+// therefore carries its token in a header (the server accepts both forms).
+// What can't use a header — <a href> downloads, <img>/<video> sources, window.open —
+// still has to put it in the URL, which is a limit of the browser, not of this code.
+const TOKEN_PARAM_HEADERS={token:'X-Share-Token',sourceToken:'X-Source-Token',fileToken:'X-File-Token'};
+function moveTokensToHeaders(url){
+  const q=url.indexOf('?');if(q<0)return{url,headers:null};
+  const params=new URLSearchParams(url.slice(q+1));const headers={};
+  for(const[p,h]of Object.entries(TOKEN_PARAM_HEADERS)){if(params.has(p)){headers[h]=params.get(p);params.delete(p);}}
+  if(!Object.keys(headers).length)return{url,headers:null};
+  const rest=params.toString();
+  return{url:rest?`${url.slice(0,q)}?${rest}`:url.slice(0,q),headers};
+}
 const _nativeFetch=window.fetch.bind(window);
 window.fetch=function(input,init){
   try{
-    const method=String((init&&init.method)||'GET').toUpperCase();
-    const url=typeof input==='string'?input:String((input&&input.url)||'');
-    if(method!=='GET'&&method!=='HEAD'&&/\/api\/(files|folders)(\/|$)/.test(url)){
-      const keys=manageKeysForRequest(url,init);
-      if(keys.length)init={...(init||{}),headers:{...((init&&init.headers)||{}),'X-Manage-Key':keys.join(',')}};
+    if(typeof input==='string'&&/\/api\/(files|folders)(\/|$)/.test(input)){
+      const method=String((init&&init.method)||'GET').toUpperCase();
+      let extra={};
+      const moved=moveTokensToHeaders(input);
+      if(moved.headers){input=moved.url;extra={...moved.headers};}
+      if(method!=='GET'&&method!=='HEAD'){
+        const keys=manageKeysForRequest(input,init);
+        if(keys.length)extra['X-Manage-Key']=keys.join(',');
+      }
+      if(Object.keys(extra).length)init={...(init||{}),headers:{...((init&&init.headers)||{}),...extra}};
     }
-  }catch{ /* never let key lookup break a request */ }
+  }catch{ /* never let key/token lookup break a request */ }
   return _nativeFetch(input,init);
 };
 
@@ -346,7 +418,7 @@ uzone.addEventListener('dragleave',e=>{if(!uzone.contains(e.relatedTarget))uzone
 uzone.addEventListener('drop',e=>{e.preventDefault();uzone.classList.remove('drag-over');[...e.dataTransfer.files].forEach(doUpload);});
 
 function getLimit(m){return 50;} // flat 50MB cap for every file type
-const ENC_OVERHEAD_BYTES=16; // AES-GCM auth tag: ciphertext is 16 bytes larger than the plaintext
+// (How much larger the ciphertext is than the plaintext: see encryptedSizeOf().)
 const ALLOWED=['image/jpeg','image/png','image/gif','image/webp','video/mp4','video/webm','video/ogg','video/quicktime','video/x-msvideo','application/pdf','application/zip','application/x-zip-compressed','text/plain','text/csv','application/xml','text/xml','application/msword','application/vnd.ms-powerpoint','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.presentationml.presentation','text/x-python','application/x-ipynb+json','text/javascript','text/jsx','text/typescript','text/tsx','application/json','text/markdown','text/x-java','text/x-c','text/x-c++','text/x-c-header','text/x-c++-header','text/css','text/html','application/sql','text/yaml','application/x-sh'];
 
 // Most OSes have no registered MIME type for these extensions, so
@@ -383,7 +455,7 @@ function doUpload(f){
   // inspect it either way — so that restriction has nothing left to protect
   // once encryption is on, and encrypted mode can accept any file type.
   if(!encrypt&&!ALLOWED.includes(f.type))return toast(`"${f.type}" not supported`,'error');
-  if(f.size>getLimit(f.type)*1024*1024-(encrypt?ENC_OVERHEAD_BYTES:0))return toast(`${f.name} exceeds ${getLimit(f.type)}MB`,'error');
+  if((encrypt?encryptedSizeOf(f.size):f.size)>getLimit(f.type)*1024*1024)return toast(`${f.name} exceeds ${getLimit(f.type)}MB`,'error');
   if(!queue.length&&!busy)batchTotal=0; // starting a fresh batch
   queue.push({file:f,encrypt,vaultFolderId});batchTotal++;proc();
 }
@@ -439,8 +511,12 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
     // generate a fresh key just for this file, same as before.
     const vaultKeyStr=vaultFolderId?encKeyCache.get(vaultFolderId):null;
     const key=vaultKeyStr?await importKeyB64url(vaultKeyStr):await genAesKey();
-    const plainBuf=await f.arrayBuffer();
-    const{ciphertext,ivB64}=await encryptBuffer(key,plainBuf);
+    // Over 1 MiB → chunked (v2): the file is read and encrypted one record at a time.
+    // Small files keep the single-blob (v1) format.
+    let cipherBlob,ivB64=null;
+    const chunked=f.size>ENC_CHUNK_BYTES;
+    if(chunked)cipherBlob=await encryptFileChunked(key,f);
+    else{const r=await encryptBuffer(key,await f.arrayBuffer());cipherBlob=new Blob([r.ciphertext],{type:'application/octet-stream'});ivB64=r.ivB64;}
     const{cipherB64:encryptedName,ivB64:encryptedNameIV}=await encryptString(key,f.name);
     const{cipherB64:encryptedMimeType,ivB64:encryptedMimeTypeIV}=await encryptString(key,f.type||'application/octet-stream');
 
@@ -450,13 +526,13 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
     // fields in stream order, and the controller needs these already parsed
     // into req.body by the time it validates the file part.
     fd.append('encrypted','true');
-    fd.append('iv',ivB64);
+    if(chunked)fd.append('encVersion','2');else fd.append('iv',ivB64);
     fd.append('encryptedName',encryptedName);
     fd.append('encryptedNameIV',encryptedNameIV);
     fd.append('encryptedMimeType',encryptedMimeType);
     fd.append('encryptedMimeTypeIV',encryptedMimeTypeIV);
     if(vaultFolderId)fd.append('vaultFolderId',vaultFolderId);
-    fd.append('file',new Blob([ciphertext],{type:'application/octet-stream'}),'encrypted.bin');
+    fd.append('file',cipherBlob,'encrypted.bin');
 
     const xhr=new XMLHttpRequest();
     xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);pf.style.width=p+'%';pp.textContent=p+'%';}};
@@ -488,7 +564,9 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
       }
     };
     xhr.onerror=()=>{busy=false;toast('Server unreachable','error');pw.classList.remove('show');uzone.classList.remove('busy');proc();};
-    xhr.open('POST',withFileToken(`${API}/upload`,vaultItem));xhr.send(fd);
+    xhr.open('POST',`${API}/upload`);
+    if(vaultItem&&vaultItem.shareToken)xhr.setRequestHeader('X-Share-Token',vaultItem.shareToken);
+    xhr.send(fd);
   }catch(err){
     busy=false;
     toast('Encryption failed: '+(err.message||'unknown error'),'error');
@@ -618,8 +696,28 @@ function renderAll(){
   document.getElementById('reslbl').textContent=(searchQ||curF!=='all')?`${files.length} result${files.length!==1?'s':''}` :'';
   const c=document.getElementById('fc');
   if(!files.length){c.innerHTML=`<div class="empty"><div class="eico"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15v4c0 1.1.9 2 2 2h14a2 2 0 002-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div><h3>${searchQ?'No results':'Nothing here yet'}</h3><p>${searchQ?'Try a different search term':'Upload your first file above'}</p></div>`;return;}
+  // Render in batches. The gallery can hold up to 1,000 items; building 1,000 cards
+  // (each with an image/video element) up front is what made the page janky on a
+  // phone. The full list stays in memory — search, filters and counts still see
+  // everything — only the DOM is built a batch at a time.
+  const sig=[searchQ,curF,curS,curV].join('|');
+  if(sig!==gallerySig){gallerySig=sig;galleryLimit=GALLERY_BATCH;}
   c.innerHTML='';
-  files.forEach((f,i)=>c.appendChild(curV==='grid'?mkGrid(f,i):mkList(f,i)));
+  files.slice(0,galleryLimit).forEach((f,i)=>c.appendChild(curV==='grid'?mkGrid(f,i):mkList(f,i)));
+  if(files.length>galleryLimit)c.appendChild(mkShowMore(files.length-galleryLimit));
+}
+const GALLERY_BATCH=60;let galleryLimit=GALLERY_BATCH,gallerySig='';
+function mkShowMore(remaining){
+  const d=document.createElement('div');d.id='showMoreWrap';d.className='show-more-wrap';
+  d.innerHTML=`<button class="show-more-btn" type="button" onclick="showMoreFiles()">Show ${Math.min(remaining,GALLERY_BATCH)} more <span>(${remaining} remaining)</span></button>`;
+  return d;
+}
+function showMoreFiles(){
+  const files=getDisplay(),c=document.getElementById('fc'),from=galleryLimit;
+  galleryLimit+=GALLERY_BATCH;
+  document.getElementById('showMoreWrap')?.remove();
+  files.slice(from,galleryLimit).forEach((f,i)=>c.appendChild(curV==='grid'?mkGrid(f,i):mkList(f,i)));
+  if(files.length>galleryLimit)c.appendChild(mkShowMore(files.length-galleryLimit));
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -855,7 +953,13 @@ function openPrev(id){
 function closeLB(){
   document.getElementById('lb').classList.remove('open');document.body.style.overflow='';
   const vid=document.getElementById('lbVid');vid.pause();vid.src='';
-  setTimeout(()=>document.getElementById('lbImg').src='',250);
+  setTimeout(()=>{document.getElementById('lbImg').src='';revokeBlobUrl('lb');},250);
+}
+// Decrypted previews are blob: URLs that pin their bytes in memory until revoked.
+let heroBlobUrl=null,lbBlobUrl=null;
+function revokeBlobUrl(which){
+  if(which==='hero'&&heroBlobUrl){URL.revokeObjectURL(heroBlobUrl);heroBlobUrl=null;}
+  if(which==='lb'&&lbBlobUrl){URL.revokeObjectURL(lbBlobUrl);lbBlobUrl=null;}
 }
 function lbClick(e){if(e.target===document.getElementById('lb'))closeLB();}
 
@@ -1259,9 +1363,7 @@ async function decryptAndDownloadVaultFile(id){
     const key=await importKeyB64url(folder._vaultKeyStr);
     const res=await fetch(withReadToken(`${API}/${id}/download`,f,folder));
     if(!res.ok)throw new Error();
-    const cipherBuf=await res.arrayBuffer();
-    const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
-    const blob=new Blob([plainBuf],{type:f._realType||'application/octet-stream'});
+    const blob=await decryptFileResponse(key,res,f,f._realType||'application/octet-stream');
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=f._realName||'decrypted-file';
     document.body.appendChild(a);a.click();document.body.removeChild(a);
@@ -1343,10 +1445,10 @@ async function renderUnlockedEncryptedModal(f,keyStr){
     try{
       const res=await fetch(withReadToken(`${API}/${f._id}/download`,f));
       if(res.ok){
-        const cipherBuf=await res.arrayBuffer();
-        const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
-        const blob=new Blob([plainBuf],{type:realType});
-        document.getElementById('tmodalHero').innerHTML=`<img src="${URL.createObjectURL(blob)}" alt="">`;
+        const blob=await decryptFileResponse(key,res,f,realType);
+        revokeBlobUrl('hero');
+        heroBlobUrl=URL.createObjectURL(blob);
+        document.getElementById('tmodalHero').innerHTML=`<img src="${heroBlobUrl}" alt="">`;
       }
     }catch{ /* keep the icon hero already shown — not worth surfacing an error for a nice-to-have */ }
   }
@@ -1362,9 +1464,7 @@ async function decryptAndDownloadEnc(id){
     const key=await importKeyB64url(f._decKeyStr);
     const res=await fetch(withReadToken(`${API}/${id}/download`,f));
     if(!res.ok)throw new Error();
-    const cipherBuf=await res.arrayBuffer();
-    const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
-    const blob=new Blob([plainBuf],{type:f._realType||'application/octet-stream'});
+    const blob=await decryptFileResponse(key,res,f,f._realType||'application/octet-stream');
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');a.href=url;a.download=f._realName||'decrypted-file';
     document.body.appendChild(a);a.click();document.body.removeChild(a);
@@ -1380,15 +1480,14 @@ async function decryptAndPreviewEnc(id){
     const key=await importKeyB64url(f._decKeyStr);
     const res=await fetch(withReadToken(`${API}/${id}/download`,f));
     if(!res.ok)throw new Error();
-    const cipherBuf=await res.arrayBuffer();
-    const plainBuf=await decryptBuffer(key,cipherBuf,f.encryptionIV);
-    const blob=new Blob([plainBuf],{type:f._realType||'application/octet-stream'});
+    const blob=await decryptFileResponse(key,res,f,f._realType||'application/octet-stream');
     const url=URL.createObjectURL(blob);
     if(isPdf(f._realType)){window.open(url,'_blank');return;}
     const img=document.getElementById('lbImg'),vid=document.getElementById('lbVid'),info=document.getElementById('lbInfo');
     img.style.display='none';vid.style.display='none';img.src='';vid.src='';
-    if(isImg(f._realType)){img.src=url;img.style.display='block';}
-    else if(isVid(f._realType)){vid.src=url;vid.style.display='block';}
+    revokeBlobUrl('lb'); // the previous preview's decrypted bytes
+    if(isImg(f._realType)){lbBlobUrl=url;img.src=url;img.style.display='block';}
+    else if(isVid(f._realType)){lbBlobUrl=url;vid.src=url;vid.style.display='block';}
     else{URL.revokeObjectURL(url);return;}
     info.innerHTML=`${escH(stripExt(f._realName))} · ${tl(f._realType)} · ${fmtSz(f.fileSize)} · ${ICONS.unlock} Decrypted locally`;
     document.getElementById('lb').classList.add('open');document.body.style.overflow='hidden';
@@ -1445,6 +1544,7 @@ function downloadFolderZipFromModal(){
   toast('Preparing ZIP…','info');
 }
 function closeTokenModal(){
+  revokeBlobUrl('hero'); // free the decrypted preview held for the modal's hero image
   document.getElementById('tokenModal').classList.remove('open');
   tokenModalFile=null;
   tokenModalFolder=null;
@@ -2192,7 +2292,7 @@ loadFiles();
       group:'Folders',label:f.name,sub:'Open folder',icon:'folder',
       run:()=>{switchSection('folders');openFolder(f._id);}
     }));
-    if(/^[a-z0-9]{6}$/i.test(q))out.push({
+    if(/^(?:[a-z0-9]{6}|[a-z0-9]{10}|[a-z0-9]{16})$/i.test(q))out.push({
       group:'Token',label:'Open private item with token “'+q.toLowerCase()+'”',icon:'key',
       run:()=>{$('tInput').value=q;accessByToken();}
     });

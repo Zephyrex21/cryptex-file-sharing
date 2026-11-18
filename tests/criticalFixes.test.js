@@ -12,11 +12,14 @@ const sb = vi.hoisted(() => ({
 }));
 vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => sb } } }));
 vi.mock("../models/File.js", () => ({
-  default: { create: vi.fn(), findById: vi.fn(), findOne: vi.fn(), findByIdAndUpdate: vi.fn(), findOneAndUpdate: vi.fn() },
+  default: { create: vi.fn(), findById: vi.fn(), findOne: vi.fn(), findByIdAndUpdate: vi.fn(), findOneAndUpdate: vi.fn(), deleteOne: vi.fn() },
 }));
 vi.mock("../models/Folder.js", () => ({
-  default: { create: vi.fn(), findById: vi.fn(), findOne: vi.fn() },
+  default: { create: vi.fn(), findById: vi.fn(), findOne: vi.fn(), updateOne: vi.fn() },
 }));
+
+// These tests exercise the streaming PROXY; public-file redirects have their own tests.
+process.env.REDIRECT_PUBLIC_DOWNLOADS = "false";
 
 const File = (await import("../models/File.js")).default;
 const Folder = (await import("../models/Folder.js")).default;
@@ -122,7 +125,7 @@ describe("C2 — uploaded active content can never render inline on our origin",
 
 // ───────────────────────────── C3 ─────────────────────────────
 describe("C3 — vaults can't be written to (or poisoned) without their token", () => {
-  const encBody = (extra = {}) => ({ encrypted: "true", iv: "a", encryptedName: "b", encryptedNameIV: "c", encryptedMimeType: "d", encryptedMimeTypeIV: "e", ...extra });
+  const encBody = (extra = {}) => ({ encrypted: "true", iv: "AAAAAAAAAAAAAAAA", encryptedName: "Ym9keQ==", encryptedNameIV: "AAAAAAAAAAAAAAAA", encryptedMimeType: "Ym9keQ==", encryptedMimeTypeIV: "AAAAAAAAAAAAAAAA", ...extra });
   const encReq = (body, query = {}) => ({
     file: { buffer: Buffer.from("cipher"), size: 6, mimetype: "application/octet-stream", originalname: "e.bin" },
     body, query, headers: {},
@@ -169,7 +172,8 @@ describe("C3 — vaults can't be written to (or poisoned) without their token", 
     const res = mockRes();
     await uploadFile(encReq(encBody({ vaultFolderId: "v1" }), { token: "vaulttok" }), res);
     expect(res.status).toHaveBeenCalledWith(201);
-    expect(v.files).toHaveLength(1);
+    // membership is one atomic $addToSet, not load → push → save
+    expect(Folder.updateOne).toHaveBeenCalledWith({ _id: "v1" }, { $addToSet: { files: "f1" } });
     expect(File.create.mock.calls[0][0].folderId).toBe("v1");
   });
   it("standalone encrypted upload (no vault) still needs no token", async () => {
@@ -236,7 +240,7 @@ describe("C4 — private files' storage location is unguessable, hidden, and rev
     const res = mockRes();
     await uploadFile({
       file: { buffer: Buffer.from("c"), size: 1, mimetype: "application/octet-stream", originalname: "e" },
-      body: { encrypted: "true", iv: "a", encryptedName: "b", encryptedNameIV: "c", encryptedMimeType: "d", encryptedMimeTypeIV: "e" },
+      body: { encrypted: "true", iv: "AAAAAAAAAAAAAAAA", encryptedName: "Ym9keQ==", encryptedNameIV: "AAAAAAAAAAAAAAAA", encryptedMimeType: "Ym9keQ==", encryptedMimeTypeIV: "AAAAAAAAAAAAAAAA" },
       query: {}, headers: {},
     }, res);
     const f = jsonOf(res).file;

@@ -1,4 +1,4 @@
-// Share tokens are short (6 chars, see utils/token.js) and enforced unique by a
+// Share tokens are short (see utils/token.js) and enforced unique by a
 // DB index, so two items can — rarely, but increasingly often as the library
 // grows — draw the same token. That used to surface as a 500 on upload / link /
 // folder creation (after the file was already stored). A duplicate-key error on

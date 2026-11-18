@@ -22,6 +22,9 @@ vi.mock("../models/File.js", () => ({
 }));
 vi.mock("../models/Folder.js", () => ({ default: { create: vi.fn(), findById: vi.fn(), find: vi.fn(), findByIdAndUpdate: vi.fn() } }));
 
+// These tests exercise the streaming PROXY; public-file redirects have their own tests.
+process.env.REDIRECT_PUBLIC_DOWNLOADS = "false";
+
 const File = (await import("../models/File.js")).default;
 const Folder = (await import("../models/Folder.js")).default;
 const auth = await import("../middleware/auth.js");

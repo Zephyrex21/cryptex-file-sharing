@@ -15,7 +15,7 @@ const folderSchema = new mongoose.Schema(
     // SHA-256 (hex) of the creator's manage key — see middleware/auth.js.
     manageKeyHash: { type: String, default: undefined },
 
-    // Same token pattern as File — short 6-char token (see utils/token.js), auto-generated
+    // Same token pattern as File — short token (see utils/token.js), auto-generated
     shareToken: {
       type:    String,
       unique:  true,
@@ -70,5 +70,10 @@ const folderSchema = new mongoose.Schema(
 folderSchema.virtual("fileCount").get(function () {
   return this.files.length;
 });
+
+// The gallery loads "every private folder" on each request to hide their files, and
+// the public folder list filters on visibility too — without an index both were
+// full collection scans.
+folderSchema.index({ visibility: 1, createdAt: -1 });
 
 export default mongoose.model("Folder", folderSchema);

@@ -103,12 +103,8 @@ export const getAllFolders = async (req, res) => {
     // Only return public folders — private folders are hidden.
     // They are only accessible via their shareToken through GET /token/:token.
     const folders = await Folder.find({ visibility: { $ne: 'private' } }).sort({ createdAt: -1 });
-
-    // One-time migration: assign tokens to any legacy folders that don't have one.
-    const needsToken = folders.filter(f => !f.shareToken);
-    if (needsToken.length > 0) {
-      await Promise.all(needsToken.map(f => withTokenRetry(() => { f.shareToken = generateToken(); return f.save(); })));
-    }
+    // (Legacy folders without a token are given one once, at server start — see
+    // utils/migrateLegacyTokens.js. A read endpoint must not write.)
 
     // fileCount intentionally reflects the TOTAL number of files assigned to this
     // folder, regardless of each file's own public/private status. A file made

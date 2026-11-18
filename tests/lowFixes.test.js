@@ -86,7 +86,7 @@ describe("L1 — a duplicate share token is retried instead of failing the reque
       expect(statusOf(res)).toBe(201);
       expect(File.create).toHaveBeenCalledTimes(2);
       const [t1, t2] = File.create.mock.calls.map((c) => c[0].shareToken);
-      expect(t1).toMatch(/^[a-z0-9]{6}$/); expect(t2).toMatch(/^[a-z0-9]{6}$/);
+      expect(t1).toMatch(/^[a-z0-9]{10}$/); expect(t2).toMatch(/^[a-z0-9]{10}$/);
       expect(t1).not.toBe(t2);
       expect(sb.upload).toHaveBeenCalledTimes(1); // the object is uploaded once, not once per attempt
     });
@@ -115,7 +115,7 @@ describe("L1 — a duplicate share token is retried instead of failing the reque
       await setVisibility({ params: { id: "f1" }, body: { visibility: "private", regenerateToken: true }, query: { token: "oldtok" }, headers: {} }, res);
       expect(statusOf(res)).toBe(200);
       expect(seen).toHaveLength(2);
-      expect(seen[0]).toMatch(/^[a-z0-9]{6}$/); expect(seen[1]).toMatch(/^[a-z0-9]{6}$/);
+      expect(seen[0]).toMatch(/^[a-z0-9]{10}$/); expect(seen[1]).toMatch(/^[a-z0-9]{10}$/);
       expect(seen[0]).not.toBe(seen[1]);
     });
     it("folder token regeneration: collision once → 200, second attempt uses a new token", async () => {
@@ -138,7 +138,7 @@ describe("L1 — a duplicate share token is retried instead of failing the reque
 // ───────────────────────── L2: gallery cap ─────────────────────────
 describe("L2 — the unpaged gallery response is bounded", () => {
   const chain = (files) => {
-    const q = {}; q.sort = vi.fn().mockReturnValue(q); q.skip = vi.fn().mockReturnValue(q);
+    const q = {}; q.sort = vi.fn().mockReturnValue(q); q.select = vi.fn().mockReturnValue(q); q.lean = vi.fn().mockReturnValue(q); q.skip = vi.fn().mockReturnValue(q);
     q.limit = vi.fn().mockReturnValue(q); q.then = (res, rej) => Promise.resolve(files).then(res, rej);
     return q;
   };
@@ -199,14 +199,14 @@ describe("schema contracts (real Mongoose models, no database)", () => {
     expect(RealFile.schema.path("folderId").options.index).toBe(true);
     expect(RealFolder.schema.path("visibility").options.index).toBe(true);
   });
-  it("new documents get safe defaults and a fresh 6-char token each", () => {
+  it("new documents get safe defaults and a fresh 10-char token each", () => {
     const a = new RealFile({ originalName: "a" }), b = new RealFile({ originalName: "b" });
     expect(a.visibility).toBe("public"); expect(a.encrypted).toBe(false); expect(a.itemType).toBe("file");
     expect(a.viewCount).toBe(0); expect(a.maxViews).toBeNull(); expect(a.tokenExpiresAt).toBeNull(); expect(a.folderId).toBeNull();
-    expect(a.shareToken).toMatch(/^[a-z0-9]{6}$/);
+    expect(a.shareToken).toMatch(/^[a-z0-9]{10}$/);
     expect(a.shareToken).not.toBe(b.shareToken);
     const f = new RealFolder({ name: "x" });
-    expect(f.visibility).toBe("public"); expect(f.encrypted).toBe(false); expect(f.shareToken).toMatch(/^[a-z0-9]{6}$/);
+    expect(f.visibility).toBe("public"); expect(f.encrypted).toBe(false); expect(f.shareToken).toMatch(/^[a-z0-9]{10}$/);
   });
   it("validation rejects bad visibility / itemType / missing names", () => {
     expect(new RealFile({ originalName: "a", visibility: "secret" }).validateSync()?.errors.visibility).toBeDefined();

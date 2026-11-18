@@ -21,9 +21,8 @@ const router = express.Router();
 
 // Token lookup is the one endpoint where brute-forcing matters most — a token
 // IS the access control here, so this limiter is the main defense against
-// scripted guessing. With 6-character tokens (~2.18 billion possibilities,
-// see utils/token.js) this limiter is doing real work, not just closing a
-// theoretical gap — it's what makes guessing impractical from one source.
+// scripted guessing. It is what makes guessing impractical from one source; the
+// token length (see utils/token.js) is what makes it impractical from many.
 // Counts only FAILED attempts (status >= 400): wrong-token guessing is what this
 // exists to throttle. Counting successes too meant a bulk delete/move of more
 // than 30 files (30 legitimate, successful requests) got 429s part-way through.
@@ -118,7 +117,19 @@ const uploadGuard = createUploadGuard({ maxFileBytes: MAX_UPLOAD_BYTES });
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_UPLOAD_BYTES }, // flat 50MB cap, all file types
+  limits: {
+    fileSize: MAX_UPLOAD_BYTES, // flat 50MB cap, all file types
+    // Multer's defaults are unlimited fields/parts at 1 MB each, all buffered in
+    // memory — a request with thousands of junk text fields could exhaust RAM
+    // without ever uploading a "file". A legitimate upload has one file and a
+    // handful of short fields (the largest, an encrypted name, is ~2 KB).
+    files: 1,
+    fields: 10,
+    parts: 12,
+    fieldSize: 8 * 1024,
+    fieldNameSize: 100,
+    headerPairs: 50,
+  },
   fileFilter: (req, file, cb) => {
     if (ALLOWED.includes(file.mimetype)) return cb(null, true);
     if (CODE_EXTENSIONS.includes(path.extname(file.originalname).toLowerCase())) return cb(null, true);

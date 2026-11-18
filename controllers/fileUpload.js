@@ -13,6 +13,7 @@ import {
 } from "../middleware/auth.js";
 import { generateToken } from "../utils/token.js";
 import { newObjectPath, rotateObjectPath, undoRotation } from "../utils/storagePaths.js";
+import { validateEncryptedMeta, encVersionOf } from "../utils/encMeta.js";
 import { toClientFile } from "../utils/clientView.js";
 import { serverError } from "../utils/httpError.js";
 import { hasStorageRoom } from "../utils/storageQuota.js";
@@ -161,6 +162,22 @@ const PARENT_FIELDS = "visibility shareToken tokenExpiresAt encrypted manageKeyH
 const loadParentFolder = async (file) => (file?.folderId ? Folder.findById(file.folderId, PARENT_FIELDS) : null);
 
 // ── Upload buffer to Supabase Storage ─────────────────────────────────────
+// Types a browser will EXECUTE or render as a page if they're served with their
+// real Content-Type. Public objects are reachable directly at their storage URL
+// (the gallery uses it), on a domain that carries your project's name — so an
+// uploaded .html there is a ready-made phishing page. These are stored as
+// text/plain instead: the bytes are untouched and our own /download and /preview
+// routes still report the true type (it lives in the database), but opening the
+// raw storage URL shows source text rather than running it.
+const ACTIVE_CONTENT_TYPES = new Set([
+  "text/html", "application/xhtml+xml", "image/svg+xml",
+  "application/xml", "text/xml",
+  "text/javascript", "application/javascript", "text/jsx", "text/typescript", "text/tsx",
+  "application/x-sh", "text/css",
+]);
+export const storageContentType = (mimetype) =>
+  ACTIVE_CONTENT_TYPES.has(String(mimetype || "").toLowerCase()) ? "text/plain" : mimetype;
+
 const uploadToSupabase = async (buffer, originalname, mimetype) => {
   // Unguessable 128-bit random object path (see utils/storagePaths.js) — the
   // original name only lives in the DB, never in the storage URL.
@@ -168,7 +185,7 @@ const uploadToSupabase = async (buffer, originalname, mimetype) => {
 
   const { data, error } = await supabase.storage
     .from(BUCKET)
-    .upload(filePath, buffer, { contentType: mimetype, upsert: false });
+    .upload(filePath, buffer, { contentType: storageContentType(mimetype), upsert: false });
 
   if (error) throw new Error(`Supabase upload failed: ${error.message}`);
 
@@ -203,18 +220,23 @@ export const uploadFile = async (req, res) => {
     // can't be used as a backdoor around content validation for *unencrypted*
     // uploads pretending to be octet-stream.
     if (isEncrypted) {
-      const { iv, encryptedName, encryptedNameIV, encryptedMimeType, encryptedMimeTypeIV, vaultFolderId } = req.body;
-      if (!iv || !encryptedName || !encryptedNameIV || !encryptedMimeType || !encryptedMimeTypeIV) {
-        return res.status(400).json({ message: "Missing encryption metadata for encrypted upload" });
-      }
+      const { iv, encryptedName, encryptedNameIV, encryptedMimeType, encryptedMimeTypeIV, encVersion, vaultFolderId } = req.body;
       // multer expands `field[$gt]=x` into objects. Every field must be a plain
       // string, otherwise an attacker can smuggle Mongo operators into the
       // folder lookup below (and non-string metadata is never legitimate).
-      const metaFields = [iv, encryptedName, encryptedNameIV, encryptedMimeType, encryptedMimeTypeIV];
-      if (metaFields.some((v) => typeof v !== "string") ||
-          (vaultFolderId !== undefined && typeof vaultFolderId !== "string")) {
+      const metaFields = [iv, encryptedName, encryptedNameIV, encryptedMimeType, encryptedMimeTypeIV, encVersion, vaultFolderId];
+      if (metaFields.some((v) => v !== undefined && typeof v !== "string")) {
         return res.status(400).json({ message: "Invalid upload fields" });
       }
+      const version = encVersionOf(req.body);
+      if (!encryptedName || !encryptedNameIV || !encryptedMimeType || !encryptedMimeTypeIV || (version === 1 && !iv)) {
+        return res.status(400).json({ message: "Missing encryption metadata for encrypted upload" });
+      }
+      // Shape check only (base64, 12-byte IVs, sane lengths, whole v2 records): a
+      // stored value no client could ever decrypt, or a megabyte of junk per
+      // upload, is never legitimate.
+      const metaError = validateEncryptedMeta(req.body, req.file.size);
+      if (metaError) return res.status(400).json({ message: metaError });
       if (req.file.mimetype !== "application/octet-stream") {
         return res.status(400).json({ message: "Encrypted uploads must be sent as application/octet-stream" });
       }
@@ -262,7 +284,8 @@ export const uploadFile = async (req, res) => {
         // enforced against later attempts to flip this to public.
         visibility:   "private",
         encrypted:         true,
-        encryptionIV:      iv,
+        encVersion:        version,
+        encryptionIV:      version === 1 ? iv : null, // v2 keeps a fresh IV inside every record
         encryptedName,
         encryptedNameIV,
         encryptedMimeType,
@@ -271,8 +294,16 @@ export const uploadFile = async (req, res) => {
       }));
 
       if (vaultFolder) {
-        vaultFolder.files.push(file._id);
-        await vaultFolder.save();
+        // One atomic $addToSet instead of load → push → save(): concurrent uploads
+        // into the same vault can't overwrite each other's membership, and a
+        // failure can't leave a file whose folderId points at a folder that
+        // doesn't list it (which would hide the file from everyone).
+        try {
+          await Folder.updateOne({ _id: vaultFolder._id }, { $addToSet: { files: file._id } });
+        } catch (membershipError) {
+          await File.deleteOne({ _id: file._id }).catch(() => {}); // storage object is removed by the catch below
+          throw membershipError;
+        }
       }
 
       return res.status(201).json({ message: "Uploaded (end-to-end encrypted)!", file: toClientFile(file), manageKey });
@@ -456,18 +487,17 @@ export const getAllFiles = async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
     const total = hasPaging ? await File.countDocuments(query) : undefined;
-    let filesQuery = File.find(query).sort({ createdAt: -1 });
+    // .lean(): up to 1,000 plain objects instead of 1,000 hydrated Mongoose
+    // documents (change tracking, getters, a prototype chain per row) — this
+    // endpoint only ever serialises them. The owner's key hash is never selected.
+    let filesQuery = File.find(query).select("-manageKeyHash").sort({ createdAt: -1 });
     if (hasPaging) filesQuery = filesQuery.skip((page - 1) * limit).limit(limit);
     else filesQuery = filesQuery.limit(GALLERY_MAX_ITEMS); // safety cap — see below
-    const files = await filesQuery;
+    const files = await filesQuery.lean();
 
-    // One-time migration: assign tokens to any legacy docs that don't have one.
-    const needsToken = files.filter(f => !f.shareToken);
-    if (needsToken.length > 0) {
-      await Promise.all(needsToken.map(f => withTokenRetry(() => { f.shareToken = generateToken(); return f.save(); })));
-    }
-
-    const clientFiles = files.map(toClientFile);
+    // (Legacy documents without a token are given one once, at server start —
+    // see utils/migrateLegacyTokens.js. A read endpoint must not write.)
+    const clientFiles = files.map((f) => toClientFile(f));
     // Unpaged requests keep their old shape (one response, newest first) but are
     // bounded so a huge library can't turn one GET into an unbounded memory and
     // bandwidth hit. `truncated` is only present when the cap actually bit; use
@@ -680,6 +710,27 @@ const streamFile = async (req, res, disposition) => {
   const sourceUrl = file.fileUrl || file.cloudinaryUrl;
   if (!sourceUrl) return res.status(404).json({ message: "File URL missing" });
 
+  // A PUBLIC file's bytes are already served straight from storage's CDN (the gallery
+  // links to that URL), so there is no reason to haul them through this server — on a
+  // small host, every download would otherwise cost this process the file's full size
+  // in bandwidth, CPU and an open socket. Redirect instead: the browser fetches from
+  // storage directly, Range/seek included. Token-gated files (private, encrypted,
+  // or behind a private folder) are NEVER redirected — their storage URL must not be
+  // handed out, so they keep streaming through here after the token check.
+  // `?download=` makes storage send Content-Disposition: attachment, which preserves
+  // the forced-download rule for anything that isn't inline-safe. Set
+  // REDIRECT_PUBLIC_DOWNLOADS=false to keep proxying everything.
+  const gatedFile = file.visibility === "private" || file.encrypted || folder?.visibility === "private";
+  if (!gatedFile && file.fileUrl && process.env.REDIRECT_PUBLIC_DOWNLOADS !== "false") {
+    const mimeType = (file.fileType || "application/octet-stream").toLowerCase();
+    const inline = disposition === "inline" && INLINE_SAFE_TYPES.has(mimeType);
+    const target = inline
+      ? file.fileUrl
+      : `${file.fileUrl}${file.fileUrl.includes("?") ? "&" : "?"}download=${encodeURIComponent(file.originalName)}`;
+    res.setHeader("Cache-Control", "private, max-age=60");
+    return res.redirect(302, target);
+  }
+
   // One AbortController ties the storage request to THIS client's connection:
   // if the browser goes away (closed tab, seek in a video, navigation) we stop
   // pulling bytes from storage immediately instead of downloading the rest of a
@@ -740,7 +791,7 @@ const streamFile = async (req, res, disposition) => {
   if (cl) res.setHeader("Content-Length", cl);
   // Token-gated bytes must not sit in shared caches after the token is revoked —
   // and that includes a public file that lives in a private folder.
-  const gated = file.visibility === "private" || file.encrypted || folder?.visibility === "private";
+  const gated = gatedFile;
   res.setHeader("Cache-Control", gated ? "private, no-store" : "public, max-age=3600");
 
   // pipeline() (unlike a bare .pipe()) tears the source down when the client

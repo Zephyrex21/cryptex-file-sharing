@@ -3,7 +3,7 @@
   "info": {
     "title": "Cryptex API",
     "version": "1.0.0",
-    "description": "Token-based, optionally end-to-end-encrypted file sharing. No accounts — visibility and share tokens are the entire access-control model: a public file/folder is readable by anyone, but changing it (rename/delete/visibility/move) needs the creator's manage key — returned once as `manageKey` when the item is created and sent back in the `X-Manage-Key` header (items created before ownership existed stay open), while a private one needs its own current, unexpired share token for EVERY operation on it, reads and writes alike — pass it as a `token` query parameter (or `X-Share-Token` header). When moving a file out of a private folder, that folder's token goes in `sourceToken` (or `X-Source-Token`). New tokens are 6 lowercase letters/digits; older items keep their original 16-character hex tokens. See the project README for the full encrypted-upload contract (multipart fields for AES-256-GCM ciphertext + per-field IVs)."
+    "description": "Token-based, optionally end-to-end-encrypted file sharing. No accounts — visibility and share tokens are the entire access-control model: a public file/folder is readable by anyone, but changing it (rename/delete/visibility/move) needs the creator's manage key — returned once as `manageKey` when the item is created and sent back in the `X-Manage-Key` header (items created before ownership existed stay open), while a private one needs its own current, unexpired share token for EVERY operation on it, reads and writes alike — pass it as a `token` query parameter (or `X-Share-Token` header). When moving a file out of a private folder, that folder's token goes in `sourceToken` (or `X-Source-Token`). New tokens are 10 lowercase letters/digits; older items keep their original 6- or 16-character tokens. See the project README for the full encrypted-upload contract (multipart fields for AES-256-GCM ciphertext + per-field IVs)."
   },
   "servers": [
     {
@@ -314,7 +314,7 @@
             "name": "token",
             "in": "path",
             "required": true,
-            "description": "Share token — 6 lowercase letters/digits (older items: 16-char hex)",
+            "description": "Share token — 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
             "schema": {
               "type": "string"
             }
@@ -707,7 +707,7 @@
             "name": "token",
             "in": "path",
             "required": true,
-            "description": "Share token — 6 lowercase letters/digits (older items: 16-char hex)",
+            "description": "Share token — 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
             "schema": {
               "type": "string"
             }

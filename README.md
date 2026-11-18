@@ -53,7 +53,7 @@ Metadata lives in **MongoDB**, file bytes live in **Supabase Storage**, and an *
 ## Features
 
 **Sharing**
-- Files, links (with title/description/preview image) and folders, each with a 6-character share token (`[0-9a-z]`, for example `k3x9a2`).
+- Files, links (with title/description/preview image) and folders, each with a share token (10 characters, `[0-9a-z]`, for example `k3x9a2m7qp`; older items keep their 6- or 16-character tokens; `TOKEN_LENGTH` tunes new ones).
 - Public or private visibility, switchable at any time. Private items are invisible in listings and reachable only by token.
 - Per-token controls: expiry, view limits, and one-click regeneration to rotate a leaked token.
 - **My Shares**: a local-only (browser `localStorage`) list of the private items you created, so you never have to remember a token. It never stores decryption keys or real names of encrypted items.
@@ -302,7 +302,7 @@ Set these in `.env` (see [`.env.example`](.env.example)).
 
 Interactive documentation is served at **`/api-docs`** (Swagger UI, generated from [`openapi.json`](openapi.json)).
 
-**Authorization:** *Public* items need no token. For *private* items, send the item's current token as `?token=` or an `X-Share-Token` header. To remove a private file from a folder, the file's own token goes in `?fileToken=` (`X-File-Token`) because `?token=` carries the folder's. Moving a file out of a private folder also needs `?sourceToken=` (`X-Source-Token`).
+**Authorization:** *Public* items need no token. For *private* items, send the item's current token as an `X-Share-Token` header (the web app always does) or `?token=` (needed only where a header can't be set: links, `<img>`, downloads). To remove a private file from a folder, the file's own token goes in `?fileToken=` (`X-File-Token`) because `?token=` carries the folder's. Moving a file out of a private folder also needs `?sourceToken=` (`X-Source-Token`).
 
 ### Files
 
@@ -378,7 +378,7 @@ The app runs on any Node host; the live demo is deployed on Render.
 - Separate read-only *view* tokens from *manage* tokens for private items (manage keys already cover public ones).
 - Private bucket with short-lived signed URLs.
 - Pin validated IPs for link-preview connections.
-- Bind ciphertext to its metadata (AES-GCM additional data) with a versioned format.
+- Bind the encrypted *name/type* to the file ciphertext (AES-GCM additional data). The chunked content format already binds record order and the last record; the single-blob format used for files ≤ 1 MiB and for the metadata does not.
 - Dockerfile and containerized CI build.
 
 ## License

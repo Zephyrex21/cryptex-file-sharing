@@ -6,7 +6,7 @@ let pass = 0, fail = 0; const failures = [];
 const ok = (cond, name, extra = "") => { if (cond) { pass++; console.log("  ✓", name); } else { fail++; failures.push(name); console.log("  ✗", name, extra); } };
 const section = (t) => console.log("\n" + t);
 const reset = () => { db.files.clear(); db.folders.clear(); db.log.length = 0; };
-const TOKEN_RE = /^[0-9a-z]{6}$/;
+const TOKEN_RE = /^[0-9a-z]{10}$/;
 const shares = (S) => JSON.parse(S.w.localStorage.getItem("cv-my-shares") || "[]");
 const toastText = (S) => S.$$("#toasts .toast").map((t) => t.textContent).join(" | ");
 const hit = (re) => db.log.filter((l) => re.test(l));
@@ -26,12 +26,12 @@ ok(!!S.$("#mySharesBtn"), "My Shares button is in the nav bar");
 const note = S.$("#mySharesModal .ms-note").textContent;
 ok(/your own files and folders/i.test(note) && /this browser only/i.test(note) && /only to you/i.test(note) && /cache/i.test(note), "privacy note present: own files only / this browser only / only visible to you / cleared with cache", note);
 
-// ───────────────────────── S1: make private -> 6-char token -> My Shares ─────────────────────────
-section("S1  Making a file private: 6-char token + saved to My Shares");
+// ───────────────────────── S1: make private -> 10-char token -> My Shares ─────────────────────────
+section("S1  Making a file private: 10-char token + saved to My Shares");
 await S.ev(`toggleVis('${A._id}','public')`); await S.tick(40);
 ok(db.files.get(A._id).visibility === "private", "server marked file private");
 const tokA = db.files.get(A._id).shareToken;
-ok(TOKEN_RE.test(tokA), `token is 6 lowercase-alnum chars (${tokA})`);
+ok(TOKEN_RE.test(tokA), `token is 10 lowercase-alnum chars (${tokA})`);
 ok(S.$("#privRevealModal").classList.contains("open"), "reveal modal opened");
 ok(S.$("#prm-token").textContent === tokA, "reveal modal shows the token");
 let sh = shares(S);
@@ -63,13 +63,13 @@ section("S3  Expiry / max-views / regenerate on a private file (token must ride 
 db.log.length = 0;
 await S.ev(`privRevealCtx={id:'${A._id}',type:'file',encrypted:false};document.getElementById('prm-token').textContent='${tokA}';`);
 await S.ev(`setPrivMaxViews(5)`); await S.tick(40);
-ok(hit(new RegExp(`PATCH /api/files/${A._id}/visibility\\?token=${tokA}`)).length === 1, "max-views request carried ?token=");
+ok(hit(new RegExp(`PATCH /api/files/${A._id}/visibility \\| share=${tokA}`)).length === 1, "max-views request carried the token (X-Share-Token)");
 ok(db.files.get(A._id).maxViews === 5, "server applied max views = 5");
 await S.ev(`setPrivExpiry(60)`); await S.tick(40);
 ok(db.files.get(A._id).tokenExpiresAt !== null, "server applied expiry");
 await S.ev(`regenPrivToken()`); await S.tick(60);
 const tokA2 = db.files.get(A._id).shareToken;
-ok(tokA2 !== tokA && TOKEN_RE.test(tokA2), `regenerated to a NEW 6-char token (${tokA} → ${tokA2})`);
+ok(tokA2 !== tokA && TOKEN_RE.test(tokA2), `regenerated to a NEW 10-char token (${tokA} → ${tokA2})`);
 ok(S.$("#prm-token").textContent === tokA2, "reveal modal updated to the new token");
 ok(shares(S)[0].token === tokA2, "My Shares entry refreshed to the new token", JSON.stringify(shares(S)));
 
@@ -86,7 +86,7 @@ section("S5  Delete a private file from its token modal  (was broken: lost its t
 db.log.length = 0;
 await S.ev(`delFileFromModal('${A._id}')`); await S.tick(250);
 S.$("#delConfirm").click(); await S.tick(150);
-ok(hit(new RegExp(`DELETE /api/files/${A._id}\\?token=${tokA2}`)).length === 1, "DELETE carried the file's token", db.log.join(" | "));
+ok(hit(new RegExp(`DELETE /api/files/${A._id} \\| share=${tokA2}`)).length === 1, "DELETE carried the file's token", db.log.join(" | "));
 ok(!db.files.has(A._id), "file actually deleted on the server");
 ok(!shares(S).some((x) => x.id === A._id), "removed from My Shares");
 
@@ -98,7 +98,7 @@ ok(shares(S).some((x) => x.id === B._id), "private file tracked");
 await S.ev(`openTokenModal(${JSON.stringify(db.files.get(B._id))},'file')`); await S.tick(20);
 db.log.length = 0;
 await S.ev(`makeFilePublic('${B._id}')`); await S.tick(60);
-ok(hit(new RegExp(`PATCH /api/files/${B._id}/visibility\\?token=${tokB}`)).length === 1, "make-public request carried the token");
+ok(hit(new RegExp(`PATCH /api/files/${B._id}/visibility \\| share=${tokB}`)).length === 1, "make-public request carried the token");
 ok(db.files.get(B._id).visibility === "public", "file is public again");
 ok(!shares(S).some((x) => x.id === B._id), "removed from My Shares (nothing secret left to remember)");
 
@@ -106,18 +106,18 @@ ok(!shares(S).some((x) => x.id === B._id), "removed from My Shares (nothing secr
 section("S7  Private folder lifecycle (make private → rename → delete from modal)");
 await S.ev(`toggleFolderVis('${F1._id}','public')`); await S.tick(60);
 const tokF = db.folders.get(F1._id).shareToken;
-ok(TOKEN_RE.test(tokF) && db.folders.get(F1._id).visibility === "private", `folder private with 6-char token (${tokF})`);
+ok(TOKEN_RE.test(tokF) && db.folders.get(F1._id).visibility === "private", `folder private with 10-char token (${tokF})`);
 ok(shares(S).some((x) => x.id === F1._id && x.type === "folder" && x.name === "Docs" && x.token === tokF), "folder saved to My Shares");
 await S.ev("closeTokenModal()"); S.$("#privRevealModal").classList.remove("open");
 await S.ev(`openTokenModal(${JSON.stringify({ ...db.folders.get(F1._id), files: [] })},'folder')`); await S.tick(20);
 db.log.length = 0;
 await S.ev(`renameFolderPr('${F1._id}','Docs')`); S.$("#renameInput").value = "Docs v2"; await S.ev("submitRename()"); await S.tick(60);
-ok(hit(new RegExp(`PATCH /api/folders/${F1._id}\\?token=${tokF}`)).length === 1, "rename carried the folder token");
+ok(hit(new RegExp(`PATCH /api/folders/${F1._id} \\| share=${tokF}`)).length === 1, "rename carried the folder token");
 ok(db.folders.get(F1._id).name === "Docs v2", "private folder renamed");
 db.log.length = 0;
 await S.ev(`delFolderFromModal('${F1._id}')`); await S.tick(250);
 S.$("#folderDelConfirmBtn").click(); await S.tick(80);
-ok(hit(new RegExp(`DELETE /api/folders/${F1._id}\\?token=${tokF}`)).length === 1, "folder DELETE carried the token  (was broken: modal closed first)", db.log.join(" | "));
+ok(hit(new RegExp(`DELETE /api/folders/${F1._id} \\| share=${tokF}`)).length === 1, "folder DELETE carried the token  (was broken: modal closed first)", db.log.join(" | "));
 ok(!db.folders.has(F1._id) && !shares(S).some((x) => x.id === F1._id), "folder deleted and removed from My Shares");
 
 // ───────────────────────── S8: moving files between folders ─────────────────────────
@@ -136,7 +136,7 @@ await S.ev(`atfFileId='${M._id}'`);
 db.log.length = 0;
 await S.ev(`doAddToFolder('${PUB._id}')`); await S.tick(80);
 const mv = hit(/POST \/api\/folders\/.+\/files/)[0] || "";
-ok(mv.includes(`sourceToken=${PRIV.shareToken}`), "UI sent the SOURCE folder's token as sourceToken", mv);
+ok(mv.includes(`source=${PRIV.shareToken}`), "UI sent the SOURCE folder's token as X-Source-Token", mv);
 ok(db.files.get(M._id).folderId === PUB._id && PUB.files.includes(M._id) && !PRIV.files.includes(M._id), "move succeeded for the legitimate token holder");
 function folderView0(f) { return { ...f, files: f.files.map((i) => db.files.get(i)).filter(Boolean) }; }
 
@@ -269,7 +269,7 @@ const f19 = mkFile({ visibility: "private", shareToken: "abc123", maxViews: 3, v
 await S.ev(`saveShare({id:'${f19._id}',type:'file',name:'x',token:'abc123',encrypted:false})`);
 db.log.length = 0;
 await S.ev(`openShare(0)`); await S.tick(20);
-ok(hit(new RegExp(`/api/files/${f19._id}\\?token=abc123`)).length >= 1, "opened via GET /api/files/:id?token=");
+ok(hit(new RegExp(`/api/files/${f19._id} \\| share=abc123`)).length >= 1, "opened via GET /api/files/:id with X-Share-Token");
 ok(hit(/\/token\//).length === 0, "no /token/ lookup (that is what spends a view)");
 ok(db.files.get(f19._id).viewCount === 0, "viewCount untouched on the server", String(db.files.get(f19._id).viewCount));
 db.files.get(f19._id).viewCount = 3;
@@ -292,21 +292,27 @@ const v20 = JSON.parse(await S.ev(`(()=>{
 ok(v20.before.length === 2 && v20.after.length === 2 && v20.after[1] === "My Vault", "vault option survives the reload; file keys don't create phantom options", JSON.stringify(v20));
 
 // ───────────────────────── S21: encrypted size limit accounts for the GCM tag ─────────────────────────
-section("S21 Size limit: plain files up to exactly 50 MB; encrypted files 16 bytes less (AES-GCM tag)");
+section("S21 Size limit: plain files up to exactly 50 MB; encrypted files must fit AFTER encryption overhead");
 reset(); S = await boot();
 const MB50 = 50 * 1024 * 1024;
 const r21 = JSON.parse(await S.ev(`(()=>{
   proc=()=>{}; // we only care whether the file is accepted into the queue
   const chk=(enc,size,type)=>{document.getElementById('encToggle').checked=enc;queue.length=0;doUpload({name:'f.bin',type,size});return queue.length;};
+  // largest plaintext whose ciphertext still fits 50 MB (28 bytes per 1 MiB record above 1 MiB)
+  let lo=0,hi=${MB50};while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(encryptedSizeOf(mid)<=${MB50})lo=mid;else hi=mid-1;}
   return JSON.stringify({
     plainAtLimit:   chk(false,${MB50},'image/png'),
     plainOver:      chk(false,${MB50}+1,'image/png'),
-    encAtLimit:     chk(true,${MB50}-16,'application/octet-stream'),
-    encJustOver:    chk(true,${MB50}-15,'application/octet-stream'),
+    maxEnc:         lo,
+    encAtLimit:     chk(true,lo,'application/octet-stream'),
+    encJustOver:    chk(true,lo+1,'application/octet-stream'),
+    smallAtV1Limit: chk(true,1048576,'application/octet-stream'),
   });
 })()`));
 ok(r21.plainAtLimit === 1 && r21.plainOver === 0, "plain: exactly 50 MB accepted, 1 byte over refused", JSON.stringify(r21));
-ok(r21.encAtLimit === 1 && r21.encJustOver === 0, "encrypted: 50 MB − 16 B accepted, one byte more refused (ciphertext would exceed the server cap)", JSON.stringify(r21));
+ok(r21.maxEnc < MB50 && MB50 - r21.maxEnc < 2000, "encrypted: the cap leaves room for the per-record overhead (≈1.4 KB at 50 MB), not more", JSON.stringify(r21));
+ok(r21.encAtLimit === 1 && r21.encJustOver === 0, "encrypted: the largest file whose ciphertext fits is accepted, one byte more refused", JSON.stringify(r21));
+ok(r21.smallAtV1Limit === 1, "a 1 MiB file (single-blob format) is accepted");
 ok(/exceeds 50MB/.test(toastText(S)), "refusal says so");
 
 // ───────────────────────── S22: truncated gallery is announced ─────────────────────────
@@ -496,6 +502,58 @@ ok(await dl(PFile.shareToken) === 403, "with the file's own token → refused (i
 ok(await dl(PF.shareToken) === 200, "with the folder's token → served");
 PF.shareToken = "zzzzzz";
 ok(await dl("zzzzzz") === 200 && await dl(tk.media.split("token=")[1]) === 403, "after the folder token is regenerated the old one stops working immediately");
+ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
+
+// ───────────────────────── S27: tokens leave the URL ─────────────────────────
+section("S27 Share tokens travel in headers for every fetch() — not in URLs (which end up in logs)");
+reset(); S = await boot();
+const tf = mkFile({ visibility: "private", shareToken: "tok1234567" });
+db.log.length = 0;
+ok(await S.ev(`fetch('/api/files/${tf._id}?token=tok1234567').then(r=>r.status)`) === 200, "a private file is still readable with its token");
+ok(db.log.length === 1 && !/[?&](token|sourceToken|fileToken)=/.test(db.log[0]) && db.log[0].endsWith("| share=tok1234567"), "…but the token was sent as X-Share-Token, not in the URL", db.log[0]);
+ok(await S.ev(`fetch('/api/files/${tf._id}?token=WRONG').then(r=>r.status)`) === 403, "a wrong token is still refused");
+db.log.length = 0;
+await S.ev(`fetch('/api/files/${tf._id}/download?token=tok1234567&x=1').then(r=>r.status)`);
+ok(db.log[0].includes("?x=1") && db.log[0].includes("share=tok1234567"), "other query parameters are preserved", db.log[0]);
+ok(!!(await S.ev("(()=>{const u=moveTokensToHeaders('/api/files/x?token=a&sourceToken=b&fileToken=c');return JSON.stringify(u)})()")).includes('"X-Source-Token":"b"'), "token, sourceToken and fileToken each map to their own header");
+
+// ───────────────────────── S28: chunked encryption through the real UI ─────────────────────────
+section("S28 A multi-MiB encrypted upload is chunked (v2), round-trips through the real UI, and never leaks the key");
+reset(); S = await boot();
+await S.ev(`(()=>{
+  const toAB=(blob)=>new Promise((res)=>{const r=new FileReader();r.onload=()=>res(r.result);r.readAsArrayBuffer(blob);});
+  // jsdom's Blob lacks arrayBuffer(); real browsers have it
+  if(!Blob.prototype.arrayBuffer) Blob.prototype.arrayBuffer=function(){return toAB(this)};
+  window.__net=[]; window.__up=null; window.__cipher=null; window.__plain=null;
+  const _f=window.fetch.bind(window);
+  window.fetch=(u,i)=>{ window.__net.push({url:String(u)});
+    if(/\\/download(\\?|$)/.test(String(u))&&window.__cipher) return Promise.resolve({ok:true,status:200,arrayBuffer:async()=>window.__cipher});
+    return _f(u,i); };
+  window.XMLHttpRequest=class{ constructor(){this.upload={};this.status=0;this.responseText='';}
+    open(m,u){this.m=m;this.u=u} setRequestHeader(){}
+    send(b){ const f={}; if(b&&b.entries) for(const [k,v] of b.entries()) f[k]=v; window.__up=f;
+      toAB(f.file).then((ab)=>{window.__cipher=ab;});
+      this.status=201; this.responseText=JSON.stringify({file:{_id:'e'.repeat(24),shareToken:'tok999',encrypted:true,encVersion:f.encVersion==='2'?2:1,fileSize:f.file.size,createdAt:new Date().toISOString()}});
+      setTimeout(()=>this.onload&&this.onload(),0); } };
+  URL.createObjectURL=(b)=>{window.__plain=b;return 'blob:canary'}; URL.revokeObjectURL=()=>{}; HTMLAnchorElement.prototype.click=()=>{};
+  document.getElementById('encToggle').checked=true;
+})()`);
+const BIG = 2 * 1024 * 1024 + 12345; // three records
+await S.ev(`(()=>{ const u=new Uint8Array(${BIG}); for(let i=0;i<u.length;i++) u[i]=(i*31+7)&255; window.__orig=u;
+  doUpload(new File([u],'big.bin',{type:'application/octet-stream'})); })()`); await S.tick(1500);
+const upFields = JSON.parse(await S.ev(`JSON.stringify(Object.keys(window.__up||{}))`));
+ok(upFields.includes("encVersion") && !upFields.includes("iv"), "a file over 1 MiB is sent as chunked v2 (encVersion=2, no single IV)", upFields.join(","));
+const upInfo = JSON.parse(await S.ev(`JSON.stringify({v:window.__up&&window.__up.encVersion,size:window.__cipher&&window.__cipher.byteLength,expect:encryptedSizeOf(${BIG})})`));
+ok(upInfo.v === "2" && upInfo.size === upInfo.expect && upInfo.size === BIG + 3 * 28, "the ciphertext is exactly plaintext + 28 bytes per record", JSON.stringify(upInfo));
+const K28 = await S.ev(`encKeyCache.get('${"e".repeat(24)}')||''`);
+ok(/^[A-Za-z0-9_-]{43}$/.test(K28), "a key was generated client-side");
+await S.ev(`(async()=>{const u=window.__up;const f={_id:'${"e".repeat(24)}',encrypted:true,encVersion:2,shareToken:'tok999',fileSize:window.__cipher.byteLength,createdAt:new Date().toISOString(),
+  encryptedName:u.encryptedName,encryptedNameIV:u.encryptedNameIV,encryptedMimeType:u.encryptedMimeType,encryptedMimeTypeIV:u.encryptedMimeTypeIV};
+  tokenModalFile=f; await renderUnlockedEncryptedModal(f,'${K28}'); await decryptAndDownloadEnc(f._id);})()`); await S.tick(1500);
+const same = await S.ev(`(async()=>{const b=window.__plain; if(!b) return 'no-blob'; const ab=await b.arrayBuffer(); const a=new Uint8Array(ab),o=window.__orig; if(a.length!==o.length) return 'len '+a.length; for(let i=0;i<a.length;i++) if(a[i]!==o[i]) return 'diff@'+i; return 'same';})()`);
+ok(same === "same", "the recipient's browser decrypts all three records back to the exact original bytes", String(same));
+const net28 = JSON.parse(await S.ev("JSON.stringify(window.__net)"));
+ok(net28.every((r) => !r.url.includes(K28)), "the key is in no request URL");
 ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
 
 // ───────────────────────── S13: every inline handler resolves ─────────────────────────

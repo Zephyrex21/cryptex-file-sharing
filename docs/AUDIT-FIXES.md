@@ -21,10 +21,31 @@ listed at the end as **not yet addressed**.
 | P3 | No compression, and every static asset (incl. 113 KB of fonts) was re-requested on every load. | `compression` for text responses (not file bytes); fonts cached 1 year, images/vendor 1 week, HTML/CSS/JS revalidated with ETag. `app.js`: 157 KB → 40 KB on the wire. | verified over HTTP |
 | — | Gallery cards were animated with `index × 50 ms`, so the 100th card appeared after 5 s. | Stagger capped at 12 cards. | e2e |
 
-## Not changed (medium / low findings still open)
-Multer field limits and chunked-upload size pre-check; encrypted-metadata validation; DNS-rebinding window in the
-link preview; `script-src` CSP (needs the inline handlers removed); HTML uploads on the storage domain; share tokens in
-query strings; the 6-character token space / global failed-lookup limiter; `looksLikeText` rejecting valid UTF-8 cut
-at the 8,000-byte sample boundary; `decodeEntities` double decoding; gallery query / index shape and unpaged gallery;
-whole-file in-memory encryption (chunked AES-GCM); object-URL revocation; orphaned vault files after a vault is
-deleted; graceful shutdown and a health endpoint.
+## Medium severity
+
+### Security
+| # | Problem | Fix | Tests |
+|---|---|---|---|
+| M-S1 | 6-char tokens: a guesser needs to hit *any* valid token, so with thousands of private items one IP could expect a hit within days. | New tokens are **10 characters** (`TOKEN_LENGTH` 6–16). Existing tokens keep working. | `token`, `mediumUnits` |
+| M-S2 | Multer allowed unlimited fields/parts of 1 MB each; a chunked request had `NaN` size and skipped the pre-check. | `files:1, fields:10, parts:12, fieldSize:8 KB`; `Content-Length` required (411). | `uploadLimits` (real HTTP) |
+| M-S3 | Any string up to 1 MB accepted for encrypted metadata. | Shape validation: base64, 12-byte IVs, capped lengths, whole v2 records; non-string fields refused. | `mediumUnits`, `uploadLimits` |
+| M-S4 | DNS rebinding: the SSRF check and the connection resolved the name separately. | Connection uses a validating `lookup` hook (http/https, no extra dependency): the validated address *is* the connected address. | `mediumUnits` (incl. an end-to-end rebinding attack) |
+| M-S5 | No `script-src` in the CSP. | Strict CSP (`script-src 'self'`, `connect-src 'self'`, …); the three inline theme scripts moved to `/js/theme-init.js`; Google Fonts removed from the 404 page. **Inline `onclick` handlers still need `script-src-attr 'unsafe-inline'`.** `CSP_REPORT_ONLY=true` for a trial. | `mediumUnits` (policy + page/JS guards) |
+| M-S6 | An uploaded `.html`/`.svg`/`.js` rendered as a page on the storage domain. | Stored as `text/plain`; the true type stays in the database. | `mediumUnits`, `uploadLimits` |
+| M-S7 | Share tokens in URLs → access logs. | Every `fetch()` / the vault upload sends tokens as `X-Share-Token` / `X-Source-Token` / `X-File-Token`. Links, `<img>`/`<video>` and downloads can't set headers, so they still use `?token=`. | e2e S27 |
+
+### Performance
+| # | Problem | Fix | Tests |
+|---|---|---|---|
+| M-P1 | Large files held plaintext + ciphertext + Blob (~3×) in the browser. | **Chunked AES-GCM (v2)** for files over 1 MiB, with authenticated chunk order and end. v1 files still decrypt. | `cryptoAudit` (tamper/reorder/truncate), e2e S21/S28 |
+| M-P2 | Public downloads streamed through the server. | Public, ungated files redirect (302) to the storage URL (`?download=` forces attachment). Private / encrypted / private-folder files still proxy. `REDIRECT_PUBLIC_DOWNLOADS=false` to disable. | `mediumHardening` |
+| M-P3 | Gallery query did a collection scan for private folders; hydrated every document. | Indexes `{visibility, folderId, createdAt}`, `{folderId}`, Folder `{visibility, createdAt}`; `.lean()` + `-manageKeyHash`. | `mediumUnits`, `mediumHardening` |
+| M-P4 | Building up to 1,000 gallery cards at once. | Rendered 60 at a time with **Show more**; search/filter/count still see everything. | e2e |
+| M-P5 | Decrypted preview `blob:` URLs were never revoked. | Revoked when the modal / lightbox closes. | e2e |
+| M-P6 | GET /api/files and /api/folders wrote to the database (legacy-token migration). | Runs once at server start (`utils/migrateLegacyTokens.js`); reads are pure. | `mediumUnits`, `mediumHardening` |
+| M-P7 | Vault upload = load → push → save (racy, and could orphan a file). | One atomic `$addToSet`; on failure the file record is deleted and storage cleaned. | `mediumHardening` |
+
+## Not changed (low-severity findings still open)
+`looksLikeText` rejecting valid UTF-8 cut at the 8,000-byte sample boundary; `decodeEntities` double decoding; `name?.trim()`
+throwing on non-string input; dead `qrController.js`; public files cached up to an hour after being made private; orphaned
+vault files after a vault is deleted; graceful shutdown and a health endpoint; inline `onclick` handlers (the remaining CSP gap).

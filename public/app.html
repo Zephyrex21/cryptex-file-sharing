@@ -15,11 +15,7 @@
 <meta name="twitter:card" content="summary_large_image"/>
 <meta name="twitter:title" content="Your Vault — Cryptex"/>
 <meta name="twitter:image" content="https://cryptex-file-sharing.onrender.com/og-image.png"/>
-<script>
-// Override the default theme before first paint if the user has a saved
-// preference — avoids a flash of the wrong theme for returning dark-mode users.
-(function(){try{var s=localStorage.getItem('cv-theme');if(s)document.documentElement.setAttribute('data-theme',s);}catch(e){}})();
-</script>
+<script src="/js/theme-init.js"></script>
 <noscript><style>.preloader{display:none!important}</style></noscript>
 <!-- Fonts are self-hosted (see @font-face in shared.css). Preloaded so they arrive with the first paint instead of swapping in after it. -->
 <link rel="preload" href="/fonts/inter-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>

@@ -21,6 +21,8 @@ const mockRes = () => {
 const chainable = (resolveWith) => {
   const q = {};
   q.sort = vi.fn().mockReturnValue(q);
+  q.select = vi.fn().mockReturnValue(q);
+  q.lean = vi.fn().mockReturnValue(q);
   q.skip = vi.fn().mockReturnValue(q);
   q.limit = vi.fn().mockReturnValue(q);
   q.then = (resolve) => Promise.resolve(resolveWith).then(resolve);

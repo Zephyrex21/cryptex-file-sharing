@@ -41,6 +41,11 @@ const fileSchema = new mongoose.Schema(
     // by design. See controllers/fileUpload.js for the upload-time contract.
     encrypted: { type: Boolean, default: false },
 
+    // Ciphertext format. 1 = one AES-GCM blob (IV in `encryptionIV`); 2 = chunked
+    // records, each carrying its own IV (see utils/encMeta.js). Files uploaded before
+    // v2 existed have no value here and are v1.
+    encVersion: { type: Number, enum: [1, 2], default: 1 },
+
     // Base64 12-byte GCM IV used for the file *content*. Required if encrypted.
     encryptionIV: { type: String, default: null },
 
@@ -112,5 +117,10 @@ const fileSchema = new mongoose.Schema(
 // The gallery always sorts newest-first — without this, every load sorts the
 // whole collection in memory.
 fileSchema.index({ createdAt: -1 });
+// The gallery asks for "not private, not inside a private folder, newest first".
+// This lets Mongo satisfy the filter and the sort from one index; { folderId: 1 }
+// serves membership lookups and unlinking when a folder is deleted.
+fileSchema.index({ visibility: 1, folderId: 1, createdAt: -1 });
+fileSchema.index({ folderId: 1 });
 
 export default mongoose.model("File", fileSchema);

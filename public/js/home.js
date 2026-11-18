@@ -247,7 +247,7 @@ document.querySelectorAll('.sec-title .tw-line').forEach((line,i)=>{
     {group:'More',label:'Toggle light / dark theme',keywords:'appearance mode',icon:'theme',run:()=>document.getElementById('themeBtn')?.click()},
     {group:'More',label:'View source on GitHub',keywords:'repo code',icon:'github',run:()=>window.open('https://github.com/Zephyrex21/cryptex-file-sharing','_blank','noopener')}
   ];
-  const dynamic=(q)=>/^[a-z0-9]{6}$/i.test(q)?[{
+  const dynamic=(q)=>/^(?:[a-z0-9]{6}|[a-z0-9]{10}|[a-z0-9]{16})$/i.test(q)?[{
     group:'Token',label:'Open token “'+q.toLowerCase()+'” in the Vault',icon:'key',
     run:()=>{location.href='/app?token='+encodeURIComponent(q.toLowerCase());}
   }]:[];

@@ -604,3 +604,10 @@
 .cf-foot{display:flex;gap:10px;margin-top:16px}
 .cf-vault-toggle{display:flex;align-items:center;gap:9px;margin-top:14px;padding:10px 12px;border-radius:var(--r2);background:var(--bg2);border:.5px solid var(--b1);cursor:pointer}
 .cf-vault-toggle .enc-toggle-lbl{font-size:12px;line-height:1.4}
+
+/* "Show more" under a long gallery (rendered in batches) */
+.show-more-wrap{grid-column:1/-1;display:flex;justify-content:center;padding:14px 0 6px}
+.show-more-btn{background:var(--surf);color:var(--t1);border:.5px solid var(--b2);border-radius:999px;padding:10px 22px;font:inherit;font-weight:600;font-size:13px;cursor:pointer;transition:border-color .15s,background .15s}
+.show-more-btn span{color:var(--t3);font-weight:500;margin-left:4px}
+.show-more-btn:hover{border-color:var(--t3)}
+.show-more-btn:focus-visible{outline:2px solid var(--t1);outline-offset:2px}

@@ -13,7 +13,15 @@ export const createUploadGuard = ({ maxConcurrent, maxFileBytes } = {}) => {
   let active = 0;
   const guard = (req, res, next) => {
     const limit = maxConcurrent ?? (Number(process.env.MAX_CONCURRENT_UPLOADS) || 4);
+    // A request must DECLARE its size. Without a Content-Length (e.g. chunked
+    // transfer encoding) `Number(undefined)` is NaN and `NaN > limit` is false, so
+    // the size check below used to be skipped entirely and the body was buffered
+    // until multer's own limits tripped. Browsers always send Content-Length for
+    // a FormData upload, so requiring it costs legitimate clients nothing.
     const declared = Number(req.headers["content-length"]);
+    if (!Number.isFinite(declared) || declared <= 0) {
+      return res.status(411).json({ message: "Upload error: a Content-Length header is required" });
+    }
     if (maxFileBytes && declared > maxFileBytes + BODY_OVERHEAD_BYTES) {
       return res.status(413).json({ message: "Upload error: File too large" });
     }

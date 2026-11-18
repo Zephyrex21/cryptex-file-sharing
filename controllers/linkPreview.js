@@ -1,4 +1,6 @@
 import dns from "dns/promises";
+import http from "http";
+import https from "https";
 
 // ── SSRF protection ──────────────────────────────────────────────────────────
 // This module fetches URLs a user supplies. Without safeguards, that's a
@@ -95,6 +97,28 @@ const resolvesSafely = async (hostname) => {
   );
 };
 
+// ── DNS pinning ────────────────────────────────────────────────────────────
+// isSafeUrl() resolves the hostname and checks the answer; a separate fetch() then
+// resolves it AGAIN to connect. An attacker's DNS server (TTL 0) can answer with a
+// public address for the first lookup and 127.0.0.1 / 169.254.169.254 for the
+// second ("DNS rebinding"): the check passes, the connection goes inside.
+//
+// The fix is to make the check and the connection the same lookup. This function is
+// handed to the HTTP client as its `lookup` hook, so the address it validates is the
+// address the socket connects to — there is no second resolution to poison. (IP
+// literals never go through lookup; isSafeUrl classifies those directly.)
+export const safeLookup = (hostname, options, callback) => {
+  if (typeof options === "function") { callback = options; options = {}; }
+  dns.lookup(hostname, { all: true, verbatim: true }).then((addresses) => {
+    const ok = addresses.length > 0 && addresses.every(({ address, family }) =>
+      family === 4 ? !isPrivateOrReservedIPv4(address) : !isPrivateOrReservedIPv6(address));
+    if (!ok) return callback(new Error("URL resolves to a disallowed address"));
+    // net asks for the array form when autoSelectFamily ("happy eyeballs") is on.
+    if (options?.all) return callback(null, addresses);
+    return callback(null, addresses[0].address, addresses[0].family);
+  }, (err) => callback(err));
+};
+
 export const isSafeUrl = async (urlString) => {
   let url;
   try { url = new URL(urlString); } catch { return false; }
@@ -119,6 +143,17 @@ const MAX_IMAGE_BYTES = 1_500_000;
 //   allowPartial — if the deadline/connection dies mid-body, keep what arrived
 //   (right for HTML: the <head> is all we need; wrong for images: a truncated
 //   image is corrupt, so those fail instead).
+// One GET with the pinned lookup. Resolves with the response stream at the HEADERS
+// (the caller reads the body under its own deadline). `agent: false` = a fresh
+// connection per hop, so every connect goes through safeLookup.
+const requestOnce = (urlString, { headers, signal }) => new Promise((resolve, reject) => {
+  const url = new URL(urlString);
+  const lib = url.protocol === "https:" ? https : http;
+  const req = lib.request(url, { method: "GET", headers, lookup: safeLookup, signal, agent: false }, resolve);
+  req.on("error", reject);
+  req.end();
+});
+
 const safeFetchBytes = async (urlString, { accept, typeOk, typeError, maxBytes, allowPartial }) => {
   // Overridable for tests; production default is FETCH_TIMEOUT_MS.
   const timeoutMs = Number(process.env.LINK_FETCH_TIMEOUT_MS) || FETCH_TIMEOUT_MS;
@@ -129,38 +164,41 @@ const safeFetchBytes = async (urlString, { accept, typeOk, typeError, maxBytes, 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(currentUrl, {
-        redirect: "manual",
+      const res = await requestOnce(currentUrl, {
         signal: controller.signal,
-        headers: { "User-Agent": "CryptexLinkPreview/1.0 (+link unfurling bot)", ...(accept ? { Accept: accept } : {}) },
+        headers: {
+          "User-Agent": "CryptexLinkPreview/1.0 (+link unfurling bot)",
+          "Accept-Encoding": "identity", // we read raw bytes: no decompression step to inflate a small download into a large one
+          ...(accept ? { Accept: accept } : {}),
+        },
       });
+      const status = res.statusCode;
 
-      if ([301, 302, 303, 307, 308].includes(res.status)) {
-        res.body?.cancel().catch(() => {});
-        const loc = res.headers.get("location");
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        res.destroy();
+        const loc = res.headers.location;
         if (!loc) throw new Error("Redirect with no location header");
         currentUrl = new URL(loc, currentUrl).toString(); // resolves relative redirects too
         continue; // loop re-validates the NEW url before following it
       }
-      if (!res.ok) { res.body?.cancel().catch(() => {}); throw new Error(`Fetch failed with status ${res.status}`); }
-      const contentType = res.headers.get("content-type") || "";
-      if (!typeOk(contentType)) { res.body?.cancel().catch(() => {}); throw new Error(typeError(contentType)); }
-      if (!res.body) throw new Error("Empty response body");
+      if (status < 200 || status > 299) { res.destroy(); throw new Error(`Fetch failed with status ${status}`); }
+      const contentType = res.headers["content-type"] || "";
+      if (!typeOk(contentType)) { res.destroy(); throw new Error(typeError(contentType)); }
 
-      const reader = res.body.getReader();
       let received = 0, finished = false; const chunks = [];
       try {
-        while (received < maxBytes) {
-          const { done, value } = await reader.read();
-          if (done) { finished = true; break; }
-          chunks.push(value); received += value.length;
+        for await (const chunk of res) {
+          chunks.push(chunk); received += chunk.length;
+          if (received >= maxBytes) break;
         }
+        finished = res.complete && received < maxBytes;
+        if (!finished && received < maxBytes && !res.complete) throw new Error("Response ended early");
       } catch (err) {
-        if (!allowPartial || chunks.length === 0) throw err;
+        if (!allowPartial || chunks.length === 0) { res.destroy(); throw err; }
       }
-      reader.cancel().catch(() => {});
+      res.destroy();
       if (!finished && !allowPartial) throw new Error("Response too large or incomplete");
-      return { buffer: Buffer.concat(chunks), contentType };
+      return { buffer: Buffer.concat(chunks).subarray(0, maxBytes), contentType };
     } finally {
       clearTimeout(timeout);
     }
