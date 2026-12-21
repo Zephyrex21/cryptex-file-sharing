@@ -58,7 +58,8 @@ jobs:
         working-directory: e2e
 
   browser:
-    runs-on: ubuntu-latest
+    # Pin the browser job to a supported Ubuntu LTS image for reproducible installs.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
