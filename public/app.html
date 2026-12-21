@@ -38,7 +38,7 @@
   </a>
   <div class="nav-right">
     <span class="hbadge" id="badge">— files</span>
-    <button class="icobtn" id="mySharesBtn" title="My Shares — tokens of the files you made private on this browser" onclick="openMyShares()">
+    <button class="icobtn" id="mySharesBtn" title="My Shares — tokens of the files you made private on this browser" data-cv-click="openMyShares()">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.78 7.78 5.5 5.5 0 017.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
     </button>
     <button class="cmdk-btn" type="button" data-cmdk-open aria-label="Open command menu" title="Command menu">
@@ -73,19 +73,18 @@
       <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
       <span class="tbar-lbl">Access a private file</span>
       <input id="tInput" type="text" placeholder="Enter share token…" autocomplete="off" spellcheck="false"/>
-      <button id="tBtn" onclick="accessByToken()">Access <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
+      <button id="tBtn" data-cv-click="accessByToken()">Access <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
     </div>
   <div class="uzone" id="uzone">
     <div class="uico"><svg viewBox="0 0 24 24"><polyline points="16 16 12 12 8 16"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.39 18.39A5 5 0 0018 9h-1.26A8 8 0 103 16.3"/></svg></div>
     <h2>Drop your files here</h2>
-    <p class="usub">Images, videos, docs, code, and more — or any file type once encrypted</p>
+    <p class="usub">Any file type · encrypted on your device</p>
     <button class="btn-pick" id="pickBtn"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Choose Files</button>
-    <p class="uhint">Images · Videos · PDFs · ZIP · Docs · Code — up to 50MB per file</p>
-    <label class="enc-toggle-wrap" onclick="event.stopPropagation()" title="Encrypted in your browser before it ever leaves your device — we never see the key, filename, or contents">
-      <span class="enc-toggle"><input type="checkbox" id="encToggle"/><span class="enc-toggle-track"><span class="enc-toggle-thumb"></span></span></span>
-      <span class="enc-toggle-lbl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg> End-to-end encrypt this upload</span>
-    </label>
-    <div class="vault-select-wrap" id="vaultSelectWrap" style="display:none" onclick="event.stopPropagation()">
+    <p class="uhint">Up to 50 MB per file · keep your encrypted share link</p>
+    <div class="enc-toggle-wrap encryption-required" data-cv-click="event.stopPropagation()" title="Encrypted in your browser before it ever leaves your device — we never see the key, filename, or contents">
+      <span class="enc-toggle-lbl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg> End-to-end encryption always on</span>
+    </div>
+    <div class="vault-select-wrap" id="vaultSelectWrap" data-cv-click="event.stopPropagation()">
       <select id="vaultSelect" title="Add to an encrypted vault — every file inside shares one key">
         <option value="">Standalone (its own key)</option>
       </select>
@@ -95,14 +94,14 @@
 
   <div class="linkbar">
     <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
-    <span class="linkbar-lbl">Share a link</span>
+    <span class="linkbar-lbl">Share a link · not encrypted</span>
     <input type="url" id="linkInput" placeholder="Paste a URL to share it — https://…" autocomplete="off"/>
     <button id="linkAddBtn"><svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>Add Link</button>
   </div>
 
   <div class="sec-tabs">
-    <button id="tab-files" class="sec-tab active" onclick="switchSection('files')">Files</button>
-    <button id="tab-folders" class="sec-tab" onclick="switchSection('folders')">Folders</button>
+    <button id="tab-files" class="sec-tab active" data-cv-click="switchSection('files')">Files</button>
+    <button id="tab-folders" class="sec-tab" data-cv-click="switchSection('folders')">Folders</button>
   </div>
   <div id="filesSection">
   <div class="controls">
@@ -133,8 +132,8 @@
     </div>
     <span class="reslbl" id="reslbl"></span>
     <div style="flex:1"></div>
-    <button class="btn-rf" id="rfBtn" onclick="loadFiles()"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>Refresh</button>
-    <button class="btn-rf" id="selectModeBtn" onclick="toggleSelectMode()"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>Select</button>
+    <button class="btn-rf" id="rfBtn" data-cv-click="loadFiles()"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 11-2.12-9.36L23 10"/></svg>Refresh</button>
+    <button class="btn-rf" id="selectModeBtn" data-cv-click="toggleSelectMode()"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>Select</button>
     <div class="vtog">
       <button class="vtab active" data-v="grid"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
       <button class="vtab" data-v="list"><svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
@@ -152,8 +151,8 @@
     <div class="folder-ctrls">
       <div class="folder-crumb" id="folderCrumb">All Folders</div>
       <input id="folderSearchInput" type="text" placeholder="Search folders…" class="folder-search-input" autocomplete="off"/>
-      <button class="btn-zip-all" id="btnDownloadAllZip" style="display:none" onclick="downloadCurFolderZip()"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Download All</button>
-      <button class="btn-new-folder" id="btnNewFolder" onclick="showCreateFolder()">+ New Folder</button>
+      <button class="btn-zip-all" id="btnDownloadAllZip" style="display:none" data-cv-click="downloadCurFolderZip()"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Download All</button>
+      <button class="btn-new-folder" id="btnNewFolder" data-cv-click="showCreateFolder()">+ New Folder</button>
     </div>
     <div id="folderGrid"></div>
   </div>
@@ -172,14 +171,14 @@
   <div class="cf-box">
     <div class="cf-title">New Folder</div>
     <input class="cf-input" id="cfInput" type="text" placeholder="Folder name…" autocomplete="off" maxlength="80"
-      onkeydown="if(event.key==='Enter')submitCreateFolder();if(event.key==='Escape')closeCreateFolder()"/>
+      data-cv-keydown="if(event.key==='Enter')submitCreateFolder();if(event.key==='Escape')closeCreateFolder()"/>
     <label class="cf-vault-toggle" title="Every file added to this folder is encrypted under one shared key — one link unlocks the whole vault">
       <span class="enc-toggle"><input type="checkbox" id="cfEncrypted"/><span class="enc-toggle-track"><span class="enc-toggle-thumb"></span></span></span>
       <span class="enc-toggle-lbl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg> Encrypted vault — one key for every file inside</span>
     </label>
     <div class="cf-foot">
-      <button class="btn-close" onclick="closeCreateFolder()">Cancel</button>
-      <button class="btn-acc" id="cfSubmit" onclick="submitCreateFolder()">Create</button>
+      <button class="btn-close" data-cv-click="closeCreateFolder()">Cancel</button>
+      <button class="btn-acc" id="cfSubmit" data-cv-click="submitCreateFolder()">Create</button>
     </div>
   </div>
 </div>
@@ -187,10 +186,10 @@
   <div class="cf-box">
     <div class="cf-title" id="renameTitle">Rename</div>
     <input class="cf-input" id="renameInput" type="text" placeholder="Name…" autocomplete="off" maxlength="200"
-      onkeydown="if(event.key==='Enter')submitRename();if(event.key==='Escape')closeRename()"/>
+      data-cv-keydown="if(event.key==='Enter')submitRename();if(event.key==='Escape')closeRename()"/>
     <div class="cf-foot">
-      <button class="btn-close" onclick="closeRename()">Cancel</button>
-      <button class="btn-acc" onclick="submitRename()">Rename</button>
+      <button class="btn-close" data-cv-click="closeRename()">Cancel</button>
+      <button class="btn-acc" data-cv-click="submitRename()">Rename</button>
     </div>
   </div>
 </div>
@@ -198,14 +197,14 @@
   <div class="atf-box">
     <div class="atf-head">
       <span class="atf-title">Add to Folder</span>
-      <button class="atf-close" onclick="closeAtf()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <button class="atf-close" data-cv-click="closeAtf()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="atf-body" id="atfBody"></div>
   </div>
 </div>
 <div class="modal-bg" id="tokenModal">
   <div class="tmodal-box">
-    <button class="tmodal-close" onclick="closeTokenModal()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    <button class="tmodal-close" data-cv-click="closeTokenModal()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     <div class="tmodal-hero" id="tmodalHero"></div>
     <div class="tmodal-titlebar" id="tmodalHead"></div>
     <div class="tmodal-scroll" id="tmodalBody"></div>
@@ -216,14 +215,14 @@
   <div class="atf-box ms-box">
     <div class="atf-head">
       <span class="atf-title">My Shares</span>
-      <button class="atf-close" onclick="closeMyShares()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <button class="atf-close" data-cv-click="closeMyShares()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="ms-note">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
       <span>This list shows the share tokens of <strong>your own files and folders</strong> that you made private from <strong>this browser only</strong>. It is saved on this device, visible <strong>only to you</strong>, and it will be <strong>cleared if you clear your browser cache or site data</strong> — so keep a copy of any token you can't afford to lose.</span>
     </div>
     <div class="atf-body" id="msBody"></div>
-    <div class="ms-foot" id="msFoot"><button class="ms-clear" onclick="clearMyShares()">Clear list</button></div>
+    <div class="ms-foot" id="msFoot"><button class="ms-clear" data-cv-click="clearMyShares()">Clear list</button></div>
   </div>
 </div>
 <div class="modal-bg" id="privRevealModal">
@@ -235,37 +234,37 @@
     </div>
     <div class="privrev-token">
       <code id="prm-token">…</code>
-      <button class="privrev-copy" onclick="copyPrivToken()">Copy</button>
+      <button class="privrev-copy" data-cv-click="copyPrivToken()">Copy</button>
     </div>
     <div class="privrev-hint">Token was auto-copied. Share it to grant access via the token input — or send a ready-to-click link:</div>
     <div class="privrev-row2">
-      <button class="btn-cancel" onclick="copyPrivLink()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg> Copy link</button>
-      <button class="btn-cancel" onclick="togglePrivQr()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="21"/><line x1="21" y1="14" x2="21" y2="21"/><line x1="14" y1="17.5" x2="21" y2="17.5"/></svg> Show QR code</button>
+      <button class="btn-cancel" data-cv-click="copyPrivLink()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg> Copy link</button>
+      <button class="btn-cancel" data-cv-click="togglePrivQr()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="21"/><line x1="21" y1="14" x2="21" y2="21"/><line x1="14" y1="17.5" x2="21" y2="17.5"/></svg> Show QR code</button>
     </div>
     <div class="privrev-qr" id="prm-qr-wrap" style="display:none"><img id="prm-qr-img" alt="QR code for this share link" width="180" height="180"/></div>
     <div class="privrev-row2">
       <div class="privrev-expiry">
         <div class="privrev-expiry-label">Token expiry: <strong id="prm-expiry-status">Never</strong></div>
         <div class="privrev-expiry-btns">
-          <button onclick="setPrivExpiry(60)">1h</button>
-          <button onclick="setPrivExpiry(1440)">24h</button>
-          <button onclick="setPrivExpiry(10080)">7d</button>
-          <button onclick="setPrivExpiry(0)">Never</button>
+          <button data-cv-click="setPrivExpiry(60)">1h</button>
+          <button data-cv-click="setPrivExpiry(1440)">24h</button>
+          <button data-cv-click="setPrivExpiry(10080)">7d</button>
+          <button data-cv-click="setPrivExpiry(0)">Never</button>
         </div>
       </div>
       <div class="privrev-expiry">
         <div class="privrev-expiry-label">View limit: <strong id="prm-views-status">Unlimited</strong></div>
         <div class="privrev-expiry-btns">
-          <button onclick="setPrivMaxViews(1)">1 view</button>
-          <button onclick="setPrivMaxViews(5)">5 views</button>
-          <button onclick="setPrivMaxViews(10)">10 views</button>
-          <button onclick="setPrivMaxViews(0)">Unlimited</button>
+          <button data-cv-click="setPrivMaxViews(1)">1 view</button>
+          <button data-cv-click="setPrivMaxViews(5)">5 views</button>
+          <button data-cv-click="setPrivMaxViews(10)">10 views</button>
+          <button data-cv-click="setPrivMaxViews(0)">Unlimited</button>
         </div>
       </div>
     </div>
     <div class="privrev-foot">
-      <button class="btn-cancel" onclick="regenPrivToken()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.13-3.36L23 10M1 14l5.36 4.36A9 9 0 0020.49 15"/></svg> Regenerate token</button>
-      <button class="btn-acc" onclick="document.getElementById('privRevealModal').classList.remove('open')">Got it <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="8 12.5 10.8 15.5 16 9"/></svg></button>
+      <button class="btn-cancel" data-cv-click="regenPrivToken()"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0114.13-3.36L23 10M1 14l5.36 4.36A9 9 0 0020.49 15"/></svg> Regenerate token</button>
+      <button class="btn-acc" data-cv-click="document.getElementById('privRevealModal').classList.remove('open')">Got it <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="8 12.5 10.8 15.5 16 9"/></svg></button>
     </div>
   </div>
 </div>
@@ -303,15 +302,15 @@
     <div class="prop-rows" id="propRows"></div>
     <div class="prop-foot">
       <button class="btn-acc" id="propDl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg> Download</button>
-      <button class="btn-close" onclick="closeProp()">Close</button>
+      <button class="btn-close" data-cv-click="closeProp()">Close</button>
     </div>
   </div>
 </div>
-<div class="lb" id="lb" onclick="lbClick(event)">
+<div class="lb" id="lb" data-cv-click="lbClick(event)">
   <div class="lb-inner" id="lbInner">
     <img id="lbImg" src="" alt="" style="display:none"/>
     <video id="lbVid" controls style="display:none"></video>
-    <button class="lb-close" onclick="closeLB()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    <button class="lb-close" data-cv-click="closeLB()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     <div class="lb-info" id="lbInfo"></div>
   </div>
 </div>
@@ -319,13 +318,15 @@
 <div class="selbar" id="selBar">
   <span id="selCount">0 selected</span>
   <div style="flex:1"></div>
-  <button onclick="bulkMove()" title="Move to folder"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>Move</button>
-  <button onclick="bulkDownloadZip()" title="Download as ZIP"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg>Download ZIP</button>
-  <button class="selbar-del" onclick="bulkDelete()" title="Delete selected"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button>
-  <button class="selbar-clear" onclick="clearSelection()" title="Clear selection"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  <button data-cv-click="bulkMove()" title="Move to folder"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>Move</button>
+  <button data-cv-click="bulkDownloadZip()" title="Download as ZIP"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg>Download ZIP</button>
+  <button class="selbar-del" data-cv-click="bulkDelete()" title="Delete selected"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button>
+  <button class="selbar-clear" data-cv-click="clearSelection()" title="Clear selection"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
 </div>
 <script src="/js/vendor/qrcode.js"></script>
 <script src="/js/shared.js"></script>
+<script src="/js/crypto.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/actions.js"></script>
 </body>
 </html>

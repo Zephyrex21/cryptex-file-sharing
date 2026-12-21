@@ -3,6 +3,7 @@ import Folder from "../models/Folder.js";
 import File   from "../models/File.js";
 import { ZipArchive } from "archiver";
 import { Readable } from "stream";
+import { storageReadUrl } from "../utils/storageRead.js";
 import { once } from "events";
 import supabase from "../config/supabase.js";
 import {
@@ -76,7 +77,7 @@ const undoRotations = (rotations) =>
 export const createFolder = async (req, res) => {
   try {
     const { name, visibility, encrypted } = req.body;
-    if (!name?.trim()) {
+    if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ message: "Folder name is required" });
     }
 
@@ -186,7 +187,7 @@ export const getFolderByToken = async (req, res) => {
 export const renameFolder = async (req, res) => {
   try {
     const { name } = req.body;
-    if (!name?.trim()) {
+    if (typeof name !== "string" || !name.trim()) {
       return res.status(400).json({ message: "Name cannot be empty" });
     }
 
@@ -509,9 +510,9 @@ export const zipEntryOptions = (file, name) =>
   ALREADY_COMPRESSED.test(file.fileType || "") ? { name, store: true } : { name };
 
 const openStorage = async (file, signal) => {
-  const sourceUrl = file.fileUrl || file.cloudinaryUrl;
-  if (!sourceUrl) return null;
   try {
+    const sourceUrl = await storageReadUrl(supabase, BUCKET, file);
+    if (!sourceUrl) return null;
     const response = await fetch(sourceUrl, { signal });
     return response.ok && response.body ? response : null;
   } catch {

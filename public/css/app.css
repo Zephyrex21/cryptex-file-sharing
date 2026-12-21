@@ -611,3 +611,12 @@
 .show-more-btn span{color:var(--t3);font-weight:500;margin-left:4px}
 .show-more-btn:hover{border-color:var(--t3)}
 .show-more-btn:focus-visible{outline:2px solid var(--t1);outline-offset:2px}
+
+/* Compact, secure-by-default workspace */
+.uzone{padding:24px 24px 20px;margin-bottom:20px}
+.uzone .usub{margin-bottom:12px}
+.uzone .uico{margin-bottom:10px}
+.encryption-required{cursor:default;border-color:var(--b2);background:var(--accs)}
+.encryption-required .enc-toggle-lbl{color:var(--acc);font-weight:600}
+@media(max-width:600px){.uzone{padding:22px 16px}}
+[data-cv-click][hidden]{display:none!important}

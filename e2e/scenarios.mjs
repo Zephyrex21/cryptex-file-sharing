@@ -282,7 +282,7 @@ section("S20 A vault you hold the key for stays in the upload dropdown after loa
 reset(); S = await boot();
 const v20 = JSON.parse(await S.ev(`(()=>{
   const v={_id:'v1',name:'My Vault',encrypted:true,visibility:'private',shareToken:'tok123',files:[]};
-  allFolders=[v]; rememberItem(v); encKeyCache.set('v1','KEY');
+  allFolders=[v]; rememberItem(v); encKeyCache.set('v1','KEY');saveManageKey('v1','manage-key');
   encKeyCache.set('file-not-a-folder','KEY2'); // standalone encrypted file keys live in the same cache
   refreshVaultSelect(); const before=[...document.getElementById('vaultSelect').options].map(o=>o.textContent);
   allFolders=[]; // what loadFolders() does: replaces the list with the PUBLIC folders only
@@ -297,7 +297,7 @@ reset(); S = await boot();
 const MB50 = 50 * 1024 * 1024;
 const r21 = JSON.parse(await S.ev(`(()=>{
   proc=()=>{}; // we only care whether the file is accepted into the queue
-  const chk=(enc,size,type)=>{document.getElementById('encToggle').checked=enc;queue.length=0;doUpload({name:'f.bin',type,size});return queue.length;};
+  const chk=(enc,size,type)=>{queue.length=0;doUpload({name:'f.bin',type,size});return queue.length;};
   // largest plaintext whose ciphertext still fits 50 MB (28 bytes per 1 MiB record above 1 MiB)
   let lo=0,hi=${MB50};while(lo<hi){const mid=Math.ceil((lo+hi)/2);if(encryptedSizeOf(mid)<=${MB50})lo=mid;else hi=mid-1;}
   return JSON.stringify({
@@ -309,7 +309,7 @@ const r21 = JSON.parse(await S.ev(`(()=>{
     smallAtV1Limit: chk(true,1048576,'application/octet-stream'),
   });
 })()`));
-ok(r21.plainAtLimit === 1 && r21.plainOver === 0, "plain: exactly 50 MB accepted, 1 byte over refused", JSON.stringify(r21));
+ok(r21.plainAtLimit === 0 && r21.plainOver === 0, "all uploads reserve ciphertext overhead", JSON.stringify(r21));
 ok(r21.maxEnc < MB50 && MB50 - r21.maxEnc < 2000, "encrypted: the cap leaves room for the per-record overhead (≈1.4 KB at 50 MB), not more", JSON.stringify(r21));
 ok(r21.encAtLimit === 1 && r21.encJustOver === 0, "encrypted: the largest file whose ciphertext fits is accepted, one byte more refused", JSON.stringify(r21));
 ok(r21.smallAtV1Limit === 1, "a 1 MiB file (single-blob format) is accepted");
@@ -398,7 +398,7 @@ await S.ev(`(()=>{
       setTimeout(()=>this.onload&&this.onload(),0); } };
   Object.defineProperty(navigator,'clipboard',{value:{writeText:(t)=>{window.__clip=t;return Promise.resolve();}},configurable:true});
   URL.createObjectURL=(b)=>{window.__plain=b;return 'blob:canary'}; URL.revokeObjectURL=()=>{}; HTMLAnchorElement.prototype.click=()=>{};
-  document.getElementById('encToggle').checked=true;
+
 })()`);
 // 1) encrypt + upload a file exactly like the UI does
 await S.ev(`doUpload(new File(['hello secret world'],'secret-plan.txt',{type:'text/plain'}))`); await S.tick(500);
@@ -536,7 +536,7 @@ await S.ev(`(()=>{
       this.status=201; this.responseText=JSON.stringify({file:{_id:'e'.repeat(24),shareToken:'tok999',encrypted:true,encVersion:f.encVersion==='2'?2:1,fileSize:f.file.size,createdAt:new Date().toISOString()}});
       setTimeout(()=>this.onload&&this.onload(),0); } };
   URL.createObjectURL=(b)=>{window.__plain=b;return 'blob:canary'}; URL.revokeObjectURL=()=>{}; HTMLAnchorElement.prototype.click=()=>{};
-  document.getElementById('encToggle').checked=true;
+
 })()`);
 const BIG = 2 * 1024 * 1024 + 12345; // three records
 await S.ev(`(()=>{ const u=new Uint8Array(${BIG}); for(let i=0;i<u.length;i++) u[i]=(i*31+7)&255; window.__orig=u;
@@ -562,7 +562,7 @@ reset(); mkFile(); mkFolder(); S = await boot();
 const html = S.w.document.documentElement.outerHTML;
 const src = fs.readFileSync(path.join(PROJECT, "public/js/app.js"), "utf8");
 const names = new Set();
-for (const m of (html + src).matchAll(/on(?:click|change|input|keydown|keyup|submit)=\\?"(?:[^"\\]|\\.)*?"/g))
+for (const m of (html + src).matchAll(/data-cv-(?:click|change|input|keydown|keyup|submit)=\\?"(?:[^"\\]|\\.)*?"/g))
   for (const f of m[0].matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) names.add(f[1]);
 const skip = new Set(["if", "return", "event", "this", "document", "window", "stopPropagation", "toggle", "remove", "add", "stopImmediatePropagation"]);
 const missing = [...names].filter((n) => !skip.has(n)).filter((n) => { try { return S.w.eval(`typeof ${n}`) !== "function"; } catch { return true; } });

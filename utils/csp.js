@@ -3,10 +3,7 @@
 //  • script-src 'self': only our own files run — an injected <script> or a script
 //    from another host is blocked. (The pages used to carry an inline theme script;
 //    it is now /js/theme-init.js precisely so this can be strict.)
-//  • script-src-attr 'unsafe-inline': the UI still uses inline onclick="…" handlers,
-//    which a blocked-inline policy would break. This is the remaining gap — an
-//    injected inline handler (e.g. <img onerror>) still runs; closing it means moving
-//    those handlers to addEventListener.
+//  • script-src-attr 'none': delegated, allowlisted actions replace inline handlers.
 //  • Everything else is pinned to this origin, with https: images/media allowed for
 //    storage-hosted files and link-preview thumbnails, and blob:/data: for decrypted
 //    previews and QR codes. connect-src 'self' means a script that did get in still
@@ -20,7 +17,7 @@ export const BASE_CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'se
 export const STRICT_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "script-src-attr 'unsafe-inline'",
+  "script-src-attr 'none'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",

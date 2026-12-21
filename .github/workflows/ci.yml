@@ -57,6 +57,25 @@ jobs:
       - run: npm test
         working-directory: e2e
 
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: npm run test:browser
+        working-directory: e2e
+
   # Known-vulnerable PRODUCTION dependencies fail the build (high/critical only,
   # so a freshly published low/moderate advisory doesn't block unrelated work —
   # those still show up in the log). Dev-only tooling is excluded.

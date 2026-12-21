@@ -3,7 +3,7 @@
   "info": {
     "title": "Cryptex API",
     "version": "1.0.0",
-    "description": "Token-based, optionally end-to-end-encrypted file sharing. No accounts — visibility and share tokens are the entire access-control model: a public file/folder is readable by anyone, but changing it (rename/delete/visibility/move) needs the creator's manage key — returned once as `manageKey` when the item is created and sent back in the `X-Manage-Key` header (items created before ownership existed stay open), while a private one needs its own current, unexpired share token for EVERY operation on it, reads and writes alike — pass it as a `token` query parameter (or `X-Share-Token` header). When moving a file out of a private folder, that folder's token goes in `sourceToken` (or `X-Source-Token`). New tokens are 10 lowercase letters/digits; older items keep their original 6- or 16-character tokens. See the project README for the full encrypted-upload contract (multipart fields for AES-256-GCM ciphertext + per-field IVs)."
+    "description": "Accountless encrypted file sharing. New file uploads require AES-256-GCM ciphertext and metadata; legacy plaintext files remain readable. Private share tokens authorize reads only; all changes require creator management keys via X-Manage-Key. Folder moves may require multiple comma-separated keys."
   },
   "servers": [
     {
@@ -175,8 +175,8 @@
         "tags": [
           "Files"
         ],
-        "summary": "Upload a file (plaintext or client-side encrypted)",
-        "description": "Standard multipart upload. For an encrypted upload, additionally send `encrypted=true`, `iv`, `encryptedName`, `encryptedNameIV`, `encryptedMimeType`, `encryptedMimeTypeIV` as multipart fields BEFORE the `file` field, with `file` itself being AES-256-GCM ciphertext typed `application/octet-stream`. Encrypted uploads are always forced private server-side. To upload INTO an encrypted vault, also send `vaultFolderId` and present that vault's share token as the `token` query parameter (or `X-Share-Token` header) — the vault id alone is rejected with 403. All form fields must be plain strings.",
+        "summary": "Upload an end-to-end encrypted file",
+        "description": "New uploads must supply encrypted=true and valid ciphertext metadata. Vault uploads also require its creator management key. Send metadata before the file; v1 requires iv, v2 has per-record IVs.",
         "requestBody": {
           "required": true,
           "content": {
@@ -184,11 +184,54 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "encrypted": {
+                    "type": "string",
+                    "enum": [
+                      "true"
+                    ]
+                  },
+                  "encVersion": {
+                    "type": "string",
+                    "enum": [
+                      "1",
+                      "2"
+                    ],
+                    "default": "1"
+                  },
+                  "iv": {
+                    "type": "string",
+                    "description": "Required for v1, omitted for v2"
+                  },
+                  "encryptedName": {
+                    "type": "string"
+                  },
+                  "encryptedNameIV": {
+                    "type": "string"
+                  },
+                  "encryptedMimeType": {
+                    "type": "string"
+                  },
+                  "encryptedMimeTypeIV": {
+                    "type": "string"
+                  },
+                  "vaultFolderId": {
+                    "type": "string",
+                    "description": "Optional creator-owned encrypted vault"
+                  },
                   "file": {
                     "type": "string",
-                    "format": "binary"
+                    "format": "binary",
+                    "description": "Ciphertext, multipart application/octet-stream"
                   }
-                }
+                },
+                "required": [
+                  "encrypted",
+                  "encryptedName",
+                  "encryptedNameIV",
+                  "encryptedMimeType",
+                  "encryptedMimeTypeIV",
+                  "file"
+                ]
               }
             }
           }
@@ -210,7 +253,7 @@
             }
           },
           "400": {
-            "description": "Rejected — bad content/type mismatch, missing encryption metadata, or flagged by the malware pre-screen",
+            "description": "Rejected — plaintext or invalid ciphertext metadata",
             "content": {
               "application/json": {
                 "schema": {
@@ -220,7 +263,7 @@
             }
           },
           "403": {
-            "description": "Vault upload without that vault's valid, unexpired share token"
+            "description": "Vault upload without the creator management key"
           },
           "413": {
             "description": "Declared upload size is over the 50 MB limit (rejected before the body is read)"
@@ -229,7 +272,7 @@
             "description": "Too many uploads in flight at once — retry after the `Retry-After` seconds"
           },
           "507": {
-            "description": "Server storage cap (MAX_TOTAL_STORAGE_MB) reached"
+            "description": "Storage quota exceeded or unavailable"
           }
         }
       }
@@ -372,7 +415,7 @@
           "Files"
         ],
         "summary": "Rename a file",
-        "description": "Rejected for encrypted files — the real filename only exists as ciphertext.",
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only.",
         "parameters": [
           {
             "name": "id",
@@ -411,7 +454,8 @@
           "200": {
             "description": "Deleted"
           }
-        }
+        },
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       }
     },
     "/files/{id}/visibility": {
@@ -420,7 +464,7 @@
           "Files"
         ],
         "summary": "Set visibility, expiry, and/or view limit",
-        "description": "Encrypted files can never be set public — enforced server-side regardless of what the request claims.",
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only.",
         "parameters": [
           {
             "name": "id",
@@ -615,7 +659,8 @@
           "200": {
             "description": "Renamed"
           }
-        }
+        },
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       },
       "delete": {
         "tags": [
@@ -636,7 +681,8 @@
           "200": {
             "description": "Deleted"
           }
-        }
+        },
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       }
     },
     "/folders/{id}/visibility": {
@@ -669,7 +715,8 @@
           "200": {
             "description": "Updated"
           }
-        }
+        },
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       }
     },
     "/folders/{id}/zip": {
@@ -743,7 +790,8 @@
           "200": {
             "description": "Added"
           }
-        }
+        },
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       }
     },
     "/folders/{id}/files/{fileId}": {
@@ -775,7 +823,7 @@
             "description": "Removed"
           }
         },
-        "description": "The file must actually be in this folder. For a PRIVATE file, also pass that file's own token as the `fileToken` query parameter (or `X-File-Token` header); `token` carries the folder's."
+        "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
       }
     }
   }

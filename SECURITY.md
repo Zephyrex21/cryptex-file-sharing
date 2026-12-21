@@ -3,6 +3,15 @@
 This is what the end-to-end encryption does and does **not** protect, written to be checked rather than
 believed. Every claim marked ✔ is covered by an automated test you can run (`npm test`, `cd e2e && npm test`).
 
+## Secure defaults
+
+New file uploads must be encrypted. Older plaintext files and URL bookmarks are not retroactively
+encrypted. Read tokens never authorize mutation; only an item's creator management key does.
+Ownerless legacy items are read-only, not claimable by the first visitor. Storage reads are signed on
+the server and never expose signed URLs, but a previously public bucket must still be switched to private
+after deployment verification (see README migration runbook). The server cannot prove arbitrary ciphertext
+is genuinely encrypted or detect malware within it.
+
 ## How it works
 - The browser generates a random **AES-256-GCM** key (Web Crypto, `crypto.subtle.generateKey`), encrypts the file,
   its name and its MIME type (each with its **own random 96-bit IV**) and uploads only ciphertext + IVs.
@@ -32,12 +41,9 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 ## What is NOT protected (read this)
 1. **A malicious or hacked *web server* can serve modified JavaScript** that reads the key in your browser. This is
    inherent to any web-based E2EE tool. The code is open source; for high-stakes use, run your own instance.
-2. **CSP is strict except for inline event handlers.** Pages send `default-src 'self'; script-src 'self'; connect-src 'self'` (plus
-   `frame-ancestors/object-src/base-uri/form-action` pins), so an injected `<script>` or a script from another host is
-   blocked and injected code can't send data to another host. The UI still uses inline `onclick="…"` handlers, so
-   `script-src-attr 'unsafe-inline'` remains: an injected *inline handler* (e.g. `<img onerror>`) would still run. All
-   user-visible decrypted text is escaped. *Planned: move the handlers to `addEventListener` and drop `script-src-attr`.*
-   Set `CSP_REPORT_ONLY=true` to trial the strict policy without enforcing it. `/api-docs` (Swagger) keeps only the base rules.
+2. **Inline event handlers are blocked.** Pages use `script-src 'self'`, `script-src-attr 'none'`,
+   and allowlisted delegated actions without evaluating code. User-controlled text is still escaped.
+   `/api-docs` (Swagger) keeps only base rules; disable it in public deployments if unnecessary.
 3. **Whoever has the full link has the file.** The key *is* the capability. Send the link over a channel you trust;
    chat apps, email, clipboard managers and browser history may keep copies. There is no per-recipient revocation —
    delete the file to revoke.

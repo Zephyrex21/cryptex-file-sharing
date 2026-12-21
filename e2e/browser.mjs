@@ -1,0 +1,66 @@
+// Real Chromium, actual static assets and enforced server CSP. Network/API
+// fixtures are local only; no production SaaS or data is touched.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { chromium } from "playwright";
+import { STRICT_CSP } from "../utils/csp.js";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const app = express();
+app.use((_req, res, next) => { res.set("Content-Security-Policy", STRICT_CSP); next(); });
+app.use(express.static(path.join(root, "public")));
+app.get("/app", (_req, res) => res.sendFile(path.join(root, "public/app.html")));
+app.get("/api/files", (_req,res)=>res.json({ files: [] }));
+app.get("/api/folders", (_req,res)=>res.json({ folders: [] }));
+const server = app.listen(0, "127.0.0.1");
+await new Promise(resolve => server.once("listening", resolve));
+let browser;
+try {
+  browser = await chromium.launch({ headless:true, args:["--no-sandbox"], ...(process.env.CHROMIUM_PATH ? { executablePath:process.env.CHROMIUM_PATH } : {}) });
+  const context=await browser.newContext({permissions:["clipboard-read","clipboard-write"],reducedMotion:"reduce"});
+  const page=await context.newPage();
+  const errors=[];
+  page.on("pageerror", err=>errors.push(err.message));
+  page.on("console", msg=>{if(msg.type()==="error"&&/Content Security Policy|Refused to execute/i.test(msg.text()))errors.push(msg.text());});
+  const base=`http://127.0.0.1:${server.address().port}`;
+  await page.goto(base);
+  await page.locator("#nl-encryption").click();
+  await page.waitForFunction(()=>document.querySelector("#nl-encryption").classList.contains("active"));
+  await page.locator("#navCta").click();
+  await page.waitForURL("**/app");
+  assert.equal(await page.locator("#encToggle").count(),0);
+  assert.match(await page.locator(".encryption-required").innerText(),/always on/i);
+  await page.locator("#mySharesBtn").click();
+  await page.waitForSelector("#mySharesModal.open");
+  await page.locator("#mySharesModal .atf-close").click();
+  assert.equal(await page.locator("#mySharesModal.open").count(),0);
+  let uploads=0;
+  await page.route("**/api/files/upload", async route=>{
+    const body=route.request().postDataBuffer();
+    const text=body.toString("latin1");
+    assert.match(text,/name="encrypted"\r\n\r\ntrue/);
+    assert.match(text,/filename="encrypted.bin"/);
+    assert(!text.includes("secret-plan.txt"));
+    assert(!text.includes("CONFIDENTIAL TEST PAYLOAD"));
+    const id=(++uploads).toString(16).padStart(24,"0");
+    await route.fulfill({status:201,json:{file:{_id:id,encrypted:true,visibility:"private",shareToken:"abcdef1234",originalName:"Encrypted file"},manageKey:"x".repeat(43)}});
+  });
+  await page.locator("#fInput").setInputFiles([
+    {name:"secret-plan.txt",mimeType:"text/plain",buffer:Buffer.from("CONFIDENTIAL TEST PAYLOAD")},
+    {name:"secret-plan.txt",mimeType:"text/plain",buffer:Buffer.from("CONFIDENTIAL TEST PAYLOAD")},
+  ]);
+  await page.waitForSelector("#privRevealModal.open");
+  assert.equal(uploads,1,"next upload must wait until the user can save the first link");
+  await page.getByRole("button",{name:"Got it"}).click();
+  await page.waitForFunction(()=>document.querySelector("#privRevealModal").classList.contains("open"));
+  assert.equal(uploads,2);
+  await page.getByRole("button",{name:"Got it"}).click();
+  assert.equal(await page.locator("#privRevealModal.open").count(),0);
+  assert.deepEqual(errors,[]);
+  console.log("Real Chromium: navigation, CSP, modal actions, mandatory E2EE, ciphertext request, multi-file link acknowledgement passed.");
+} finally {
+  await browser?.close();
+  await new Promise(resolve=>server.close(resolve));
+}

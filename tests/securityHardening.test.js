@@ -5,7 +5,9 @@
 //   S4 anyone could delete / rename / privatise any public item (ownership keys)
 //   P2 streaming proxy: abort on disconnect, timeout, Range
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { PassThrough } from "stream";
+import { PassThrough, Readable } from "stream";
+import https from "node:https";
+import { EventEmitter } from "node:events";
 import { ReadableStream } from "stream/web";
 
 const sb = vi.hoisted(() => ({
@@ -63,6 +65,16 @@ describe("S1 — a plain upload can't dodge the allowlist by claiming applicatio
     expect(verifyMagicBytes(Buffer.from("MZ\x90\x00anything"), "application/octet-stream")).toBe(false);
     expect(verifyMagicBytes(Buffer.from("x"), "application/x-msdownload")).toBe(false);
     expect(verifyMagicBytes(Buffer.from("x"), "constructor")).toBe(false); // no prototype-key tricks
+  });
+
+  it("rejects even valid plaintext files in secure production mode", async () => {
+    vi.stubEnv("ALLOW_LEGACY_PLAINTEXT_UPLOADS", "false");
+    try {
+      const res=mockRes();
+      await uploadFile(plain("hello.txt","text/plain",Buffer.from("hello")),res);
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(sb.upload).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("an .exe claiming octet-stream → 400, nothing stored", async () => {
@@ -344,10 +356,10 @@ describe("S4 — public items belong to whoever created them", () => {
     expect(auth.canMutateFile(req(), f)).toBe(true);
     expect(auth.canDeleteFile(req(), f)).toBe(true);
   });
-  it("an owned PRIVATE file: its current token still works (unchanged), and so does the owner's key", () => {
+  it("an owned PRIVATE file: only the owner's key can mutate it", () => {
     const f = owned({ visibility: "private", shareToken: "tok", tokenExpiresAt: null });
     expect(auth.canMutateFile(req(), f)).toBe(false);
-    expect(auth.canMutateFile(req({ query: { token: "tok" } }), f)).toBe(true);
+    expect(auth.canMutateFile(req({ query: { token: "tok" } }), f)).toBe(false);
     expect(auth.canMutateFile(req(withKey(KEY)), f)).toBe(true);
   });
   it("the owner's key rescues an EXPIRED private item (delete/manage), a stranger's expired token does not", () => {
@@ -422,8 +434,13 @@ describe("S4 — public items belong to whoever created them", () => {
 
     let res = mockRes();
     // A public IP literal: isSafeUrl accepts it without needing DNS (this sandbox has none).
-    global.fetch = vi.fn(async () => new Response("<html><title>t</title></html>", { headers: { "content-type": "text/html" } }));
-    await createLink({ body: { url: "https://93.184.216.34/" }, query: {}, headers: {} }, res);
+    const request = vi.spyOn(https, "request").mockImplementation((_url, _opts, callback) => {
+      const stream = Readable.from([Buffer.from("<html><title>t</title></html>")]);
+      stream.statusCode = 200; stream.headers = { "content-type": "text/html" }; stream.complete = true;
+      const req = new EventEmitter(); req.end = () => callback(stream); return req;
+    });
+    try { await createLink({ body: { url: "https://93.184.216.34/" }, query: {}, headers: {} }, res); }
+    finally { request.mockRestore(); }
     expect(res.status).toHaveBeenCalledWith(201);
     const body = jsonOf(res);
     expect(body.manageKey).toMatch(/^[A-Za-z0-9_-]{43}$/);

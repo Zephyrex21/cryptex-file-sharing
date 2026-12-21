@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "verify": "node scripts/verify.mjs",
     "test:node20": "npx -y -p node@20 -c \"node node_modules/vitest/vitest.mjs run\"",
-    "prepare": "node scripts/setup-hooks.mjs"
+    "prepare": "node scripts/setup-hooks.mjs",
+    "test:storage": "node scripts/check-private-storage.mjs",
+    "storage:private": "node scripts/make-bucket-private.mjs"
   },
   "author": "Saurabh Raj Shekhar",
   "license": "ISC",

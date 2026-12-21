@@ -12,6 +12,8 @@ const require = createRequire(import.meta.url);
 const { JSDOM } = require("jsdom");
 
 export const PROJECT = process.env.PROJECT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+process.env.NODE_ENV = "test";
+process.env.ALLOW_LEGACY_MUTATION = "true";
 const auth = await import(pathToFileURL(path.join(PROJECT, "middleware/auth.js")));
 const { generateToken } = await import(pathToFileURL(path.join(PROJECT, "utils/token.js")));
 export const authModule = auth;
@@ -206,7 +208,7 @@ export async function boot() {
   Object.defineProperty(w, "crypto", { value: require("crypto").webcrypto, configurable: true });
   w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
 
-  for (const f of ["js/vendor/qrcode.js", "js/shared.js", "js/app.js"]) {
+  for (const f of ["js/vendor/qrcode.js", "js/shared.js", "js/crypto.js", "js/app.js", "js/actions.js"]) {
     const s = w.document.createElement("script");
     s.textContent = fs.readFileSync(path.join(pub, f), "utf8");
     w.document.body.appendChild(s);

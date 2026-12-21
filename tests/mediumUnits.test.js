@@ -63,7 +63,7 @@ describe("validateEncryptedMeta — malformed metadata is refused, well-formed i
   });
   it("the v2 record size matches what the browser produces (1 MiB chunk + 12-byte IV + 16-byte tag)", () => {
     expect(ENC_RECORD_BYTES).toBe(ENC_CHUNK_BYTES + 28);
-    const appJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
+    const appJs = fs.readFileSync(path.join(root, "public/js/crypto.js"), "utf8");
     expect(appJs).toContain("const ENC_CHUNK_BYTES=1048576,ENC_RECORD_OVERHEAD=28;");
   });
 });
@@ -99,8 +99,8 @@ describe("Content-Security-Policy", () => {
     expect(dir("connect-src")).toBe("connect-src 'self'"); // injected script can't exfiltrate to another host
     expect(dir("object-src")).toBe("object-src 'none'");
   });
-  it("inline event handlers stay allowed — the UI still uses them (documented remaining gap)", () => {
-    expect(dir("script-src-attr")).toBe("script-src-attr 'unsafe-inline'");
+  it("inline event handlers are blocked", () => {
+    expect(dir("script-src-attr")).toBe("script-src-attr 'none'");
   });
   it("storage-hosted images/media, decrypted previews (blob:) and QR codes (data:) still load", () => {
     expect(dir("img-src")).toMatch(/'self' data: blob: https:/);
@@ -121,7 +121,7 @@ describe("Content-Security-Policy", () => {
     }
   });
   it("GUARD: the app's own scripts never use eval / new Function / dynamic script injection / cross-origin fetch", () => {
-    for (const f of ["app.js", "home.js", "shared.js", "theme-init.js"]) {
+    for (const f of ["app.js", "crypto.js", "actions.js", "home.js", "shared.js", "theme-init.js"]) {
       const js = fs.readFileSync(path.join(root, "public/js", f), "utf8");
       expect(js, f).not.toMatch(/\beval\s*\(|new Function\s*\(|createElement\(['"]script['"]\)|document\.write\(/);
       expect(js, f).not.toMatch(/fetch\(\s*['"`]https?:/);

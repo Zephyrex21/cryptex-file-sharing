@@ -1,4 +1,5 @@
 import express from "express";
+import mongoose from "mongoose";
 import compression from "compression";
 import { cspHeaders } from "./utils/csp.js";
 import dotenv from "dotenv";
@@ -108,6 +109,14 @@ app.use(express.static(path.join(__dirname, "public"), {
   },
 }));
 
+// Liveness is intentionally cheap; readiness reflects the metadata DB.
+let shuttingDown = false;
+app.get("/healthz", (_req, res) => res.status(shuttingDown ? 503 : 200).json({ status: shuttingDown ? "stopping" : "ok" }));
+app.get("/readyz", (_req, res) => {
+  const ready = !shuttingDown && mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+});
+
 // ── API Routes ─────────────────────────────────────────────────────────────
 app.use("/api/files",   fileUploadRoutes);
 app.use("/api/folders", folderRoutes);
@@ -156,7 +165,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ message: "Something went wrong — please try again" });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`🚀 Server running at http://localhost:${PORT}`);
 
   // Opt-in: delete private files whose token expired more than N days ago.
@@ -173,3 +182,17 @@ app.listen(PORT, () => {
     setInterval(run, 6 * 60 * 60 * 1000).unref();
   }
 });
+
+// Drain in-flight requests before closing MongoDB on platform redeploy.
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const deadline = setTimeout(() => process.exit(1), 25000);
+  deadline.unref();
+  server.close(async () => {
+    try { await mongoose.disconnect(); process.exit(0); }
+    catch { process.exit(1); }
+  });
+};
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Cryptex — token-based file sharing with optional end-to-end encryption" width="100%">
+  <img src="docs/banner.svg" alt="Cryptex — token-based file sharing with mandatory encryption for new file uploads" width="100%">
 </p>
 
 <h1 align="center">Cryptex</h1>
 
 <p align="center">
-  <b>Token-based file sharing with optional end-to-end encryption.</b><br>
+  <b>Token-based file sharing with mandatory encryption for new file uploads.</b><br>
   Upload, organize and share files with short access tokens — and lock anything in the browser before it ever leaves your device.
 </p>
 
@@ -46,7 +46,7 @@
 
 ## Overview
 
-Cryptex is a full-stack file-sharing app built around **short share tokens** instead of user accounts. Anyone can drop a file or a link in, put it in a folder, and share it publicly or privately; a private item is reachable only with its token. For sensitive material, an upload can be **end-to-end encrypted in the browser** (AES-256-GCM): the server then stores only ciphertext and never receives the key.
+Cryptex is a full-stack file-sharing app built around **short share tokens** instead of user accounts. Anyone can drop a file or a link in, put it in a folder, and share it publicly or privately; a private item is reachable only with its token. Every new file upload is **end-to-end encrypted in the browser** (AES-256-GCM). Legacy unencrypted files and link bookmarks remain readable; they are not retroactively encrypted.
 
 Metadata lives in **MongoDB**, file bytes live in **Supabase Storage**, and an **Express 5** API enforces access control, validation and abuse limits in between. The frontend is a dependency-free vanilla JavaScript single-page app served by the same server.
 
@@ -59,17 +59,17 @@ Metadata lives in **MongoDB**, file bytes live in **Supabase Storage**, and an *
 - **My Shares**: a local-only (browser `localStorage`) list of the private items you created, so you never have to remember a token. It never stores decryption keys or real names of encrypted items.
 
 **End-to-end encryption**
-- Opt-in per upload. Content, filename and MIME type are all encrypted client-side with the Web Crypto API (AES-256-GCM, fresh random IV for every field).
+- Mandatory for new file uploads. Content, filename and MIME type are all encrypted client-side with the Web Crypto API (AES-256-GCM, fresh random IV for every field).
 - The key travels only in the link's URL fragment (`#key=…`), which browsers never send to a server.
 - **Encrypted vaults**: a folder whose files all share one browser-generated key, unlocked by a single link.
 
 **Files and folders**
-- 50 MB per file; images, video, PDF, Office documents, ZIP archives, plain text/CSV and source code. Plain uploads are verified by magic-byte signature, not just by the declared type.
+- 50 MB per file; images, video, PDF, Office documents, ZIP archives, plain text/CSV and source code. New files can be any type, with encryption overhead included in the limit.
 - Inline preview for images, video and PDF; everything else downloads.
 - Rename, delete, move between folders, download a folder or a selection as a ZIP.
 
 **Built-in protections**
-- Per-IP rate limits, upload concurrency and size guards, optional global storage cap, optional VirusTotal known-hash screening, SSRF-safe link previews. Details in [Security model](#security-model).
+- Per-IP rate limits, upload concurrency and size guards, default 800 MB global storage cap, optional VirusTotal known-hash screening, SSRF-safe link previews. Details in [Security model](#security-model).
 
 ## Architecture
 
@@ -127,14 +127,10 @@ sequenceDiagram
   participant S as Supabase Storage
   participant M as MongoDB
 
-  U->>B: choose file, optionally enable encryption
-  alt End-to-end encrypted
+  U->>B: choose file
+  rect rgb(235, 245, 255)
     B->>B: generate AES-256-GCM key<br/>encrypt content, name and MIME type
     B->>A: POST /api/files/upload (ciphertext and IVs)
-  else Standard
-    B->>A: POST /api/files/upload (file)
-    A->>A: check type, size and magic bytes
-    A-->>V: SHA-256 reputation lookup (optional)
   end
   A->>S: store object at a random 128-bit path
   A->>M: save metadata and share token
@@ -146,15 +142,15 @@ sequenceDiagram
 
 | Item | Read (view, download) | Change (rename, visibility, delete, move) |
 |---|---|---|
-| Public file or folder | Anyone | The creator's **manage key**² (items created before ownership existed stay open to anyone) |
+| Public file or folder | Anyone | The creator's **manage key**² |
 | Public file *inside a private folder* | The **folder's** valid, unexpired token (not the file's own, not its bare id) | The manage key² |
-| Private file | Valid, unexpired token | Valid, unexpired token¹ — or the manage key |
-| Encrypted file | Valid, unexpired token (ciphertext is revocable); a vault file needs the **vault's** token | Valid, unexpired token¹ — or the manage key |
-| Private folder or vault | Valid, unexpired token | Valid, unexpired token¹ — or the manage key; uploads into a vault need the vault's token |
+| Private file | Valid, unexpired token | The creator's manage key |
+| Encrypted file | Valid, unexpired token (ciphertext is revocable); a vault file needs the **vault's** token | The creator's manage key |
+| Private folder or vault | Valid, unexpired token | The creator's manage key; uploads into a vault need the owner's manage key |
 
-¹ Deleting also works with an *expired* token (it must still be the current one), so expiry can never strand data.
+¹ An owner can manage or delete an item after its share token expires; recipients cannot.
 
-² **Manage keys.** Every file, link and folder is created with a random 256-bit key. The server stores only its SHA-256 hash; the plain key is returned once and kept in the creator's browser (`localStorage`, `cv-manage-keys`), then sent automatically in an `X-Manage-Key` header (never in a URL). Without it a stranger can no longer delete, rename, move or privatise a public item. The trade-off: the key lives in one browser, so managing a public item from another device isn't possible (private items still work with their token). Treat the key store like My Shares — anyone who can read it can manage those items.
+² **Manage keys.** Every file, link and folder is created with a random 256-bit key. The server stores only its SHA-256 hash; the plain key is returned once and kept in the creator's browser (`localStorage`, `cv-manage-keys`), then sent automatically in an `X-Manage-Key` header (never in a URL). Without it a stranger can no longer delete, rename, move or privatise a public item. The trade-off: the key lives in one browser, so managing a public item from another device isn't possible. Treat the key store like My Shares — anyone who can read it can manage those items.
 
 ### Data model
 
@@ -263,7 +259,7 @@ Measured in headless Chromium without a GPU (so absolute numbers are pessimistic
 
 - **Node.js 20 or newer**
 - A **MongoDB Atlas** cluster (or any replica-set deployment: the app uses transactions)
-- A **Supabase** project with a Storage bucket. Create the bucket as **public**: public items are served by their storage URL, while private items are protected by random object paths and server-side access checks.
+- A **Supabase** project with a Storage bucket. Create the bucket as **private**. The server uses short-lived signed upstream URLs internally, after permission checks. Existing deployments should follow the migration runbook below.
 
 ### Run locally
 
@@ -302,22 +298,22 @@ Set these in `.env` (see [`.env.example`](.env.example)).
 
 Interactive documentation is served at **`/api-docs`** (Swagger UI, generated from [`openapi.json`](openapi.json)).
 
-**Authorization:** *Public* items need no token. For *private* items, send the item's current token as an `X-Share-Token` header (the web app always does) or `?token=` (needed only where a header can't be set: links, `<img>`, downloads). To remove a private file from a folder, the file's own token goes in `?fileToken=` (`X-File-Token`) because `?token=` carries the folder's. Moving a file out of a private folder also needs `?sourceToken=` (`X-Source-Token`).
+**Authorization:** *Public* items need no token. For *private* items, send the item's current token as an `X-Share-Token` header (the web app always does) or `?token=` (needed only where a header can't be set: links, `<img>`, downloads). All mutations require the creator management key (`X-Manage-Key`); operations on multiple items may need multiple comma-separated keys.
 
 ### Files
 
 | Method | Endpoint | Description | Access |
 |---|---|---|---|
-| `POST` | `/api/files/upload` | Upload a file (optionally encrypted; see below) | Open |
+| `POST` | `/api/files/upload` | Upload an encrypted file (see below) | Open |
 | `POST` | `/api/files/link` | Save a link with a generated preview | Open |
 | `GET` | `/api/files` | List public files (`?page=&limit=` for paging) | Open |
 | `GET` | `/api/files/token/:token` | Open an item by its token | Token |
 | `GET` | `/api/files/:id` | File details | Public or token |
 | `GET` | `/api/files/:id/preview` | Inline preview (images, video, PDF) | Public or token |
 | `GET` | `/api/files/:id/download` | Download | Public or token |
-| `PATCH` | `/api/files/:id` | Rename | Public or token |
-| `PATCH` | `/api/files/:id/visibility` | Visibility, expiry, view limit, token rotation | Public or token |
-| `DELETE` | `/api/files/:id` | Delete | Public or token |
+| `PATCH` | `/api/files/:id` | Rename | Manage key |
+| `PATCH` | `/api/files/:id/visibility` | Visibility, expiry, view limit, token rotation | Manage key |
+| `DELETE` | `/api/files/:id` | Delete | Manage key |
 | `POST` | `/api/files/batch-zip` | ZIP of selected public files | Open |
 
 ### Folders
@@ -329,13 +325,13 @@ Interactive documentation is served at **`/api-docs`** (Swagger UI, generated fr
 | `GET` | `/api/folders/token/:token` | Open a folder by its token | Token |
 | `GET` | `/api/folders/:id` | Folder with its files | Public or token |
 | `GET` | `/api/folders/:id/zip` | Download as ZIP | Public or token |
-| `PATCH` | `/api/folders/:id` | Rename | Public or token |
-| `PATCH` | `/api/folders/:id/visibility` | Visibility, expiry, view limit, token rotation | Public or token |
-| `DELETE` | `/api/folders/:id` | Delete (files are unlinked, not deleted) | Public or token |
-| `POST` | `/api/folders/:id/files` | Add a file to the folder | Folder and file access |
-| `DELETE` | `/api/folders/:id/files/:fileId` | Remove a file from the folder | Folder and file access |
+| `PATCH` | `/api/folders/:id` | Rename | Manage key |
+| `PATCH` | `/api/folders/:id/visibility` | Visibility, expiry, view limit, token rotation | Manage key |
+| `DELETE` | `/api/folders/:id` | Delete (files are unlinked, not deleted) | Manage key |
+| `POST` | `/api/folders/:id/files` | Add a file to the folder | Folder and file manage keys |
+| `DELETE` | `/api/folders/:id/files/:fileId` | Remove a file from the folder | Folder and file manage keys |
 
-**Encrypted uploads** send `file` as ciphertext (`application/octet-stream`) plus the multipart fields `encrypted=true`, `iv`, `encryptedName`, `encryptedNameIV`, `encryptedMimeType` and `encryptedMimeTypeIV`. To upload into a vault, also send `vaultFolderId` and that vault's token (`?token=`).
+**Encrypted uploads** send `file` as ciphertext (`application/octet-stream`) plus the multipart fields `encrypted=true`, `iv`, `encryptedName`, `encryptedNameIV`, `encryptedMimeType` and `encryptedMimeTypeIV`. To upload into a vault, also send `vaultFolderId` and the vault owner's management key (`X-Manage-Key`).
 
 ## Testing and quality
 
@@ -361,23 +357,41 @@ The app runs on any Node host; the live demo is deployed on Render.
 - **Re-keying existing private files:** `node scripts/rotate-private-storage.js --dry-run`, then without `--dry-run`. Moves objects that were private before random paths existed to fresh random paths.
 - **Housekeeping:** `PURGE_EXPIRED_AFTER_DAYS` enables a background job that deletes long-expired private files. `MAX_TOTAL_STORAGE_MB` protects a free-tier quota.
 
+## Private-storage migration and verification
+
+For an existing deployment, first deploy this version with `STORAGE_PRIVATE_MODE=true` (default).
+It can read the existing storage bucket through server-side signed URLs even while the bucket is public.
+Verify an old public file, an old private file, an encrypted share, a folder ZIP and a link preview,
+then run `npm run storage:private` with the production credentials in a local environment to inspect the
+bucket. Run `npm run storage:private -- --apply` only after those checks succeed. The script changes
+bucket visibility in place; no metadata or object is deleted. Direct public CDN URLs will stop working;
+application share links should continue to work. Legacy external storage objects without Supabase paths
+need a separate inventory and migration. Do not enable insecure fallback after cutover.
+
+- `GET /healthz`: liveness; `GET /readyz`: MongoDB readiness. Configure Render health check to `/readyz`.
+- `npm test`: unit and controller regression coverage.
+- `cd e2e && npm ci && npx playwright install chromium && npm run test:browser`: real browser against local fixtures.
+- `npm run test:storage`: opt-in integration check using a dedicated private `SUPABASE_TEST_BUCKET`.
+  It verifies upload, anonymous access denial, and signed byte round-trip, and cleans up its random canary.
+- New uploads require an encrypted multipart payload; old unencrypted files remain readable.
+- URL bookmarks and vault folder names are metadata, not end-to-end encrypted.
+- Quota accounting is per process; a multi-instance deployment needs a shared atomic storage ledger.
+- Keep the full encryption link and creator browser's management key. They are different capabilities.
+
 ## Known limitations and roadmap
 
 **Limitations (by design or not yet addressed)**
-- **No accounts.** A private item's token grants full control (view, rename, delete, change visibility, rotate the token). Public items created **before** manage keys existed have no owner and can still be modified by anyone; new ones can only be changed with their key, which lives in the creator's browser (if the key is lost, nobody can change that public item any more — but nobody can hijack it either).
+- **No accounts.** Share tokens are read-only. Mutations require the original creator management key. Historical items lacking that key remain readable but are not anonymously modifiable; there is no safe automatic way to assign their ownership.
 - A view limit (`maxViews`) caps how many times a *link is opened*, not how many follow-up requests one opened view makes, so it does not limit ciphertext downloads by someone who already holds the token.
 - A vault's key is shared by all its files and can't be rotated, so revoking a vault link stops *server access* to the ciphertext but can't take back a key someone already holds.
 - **Web-delivered encryption** requires trusting the server's JavaScript (see [Security model](#security-model)).
 - Encryption happens at upload time only; existing plain files can't be encrypted in place or added to a vault afterwards.
 - Encrypted files are excluded from ZIP downloads.
-- The storage bucket is public; privacy of private objects rests on unguessable paths and server mediation rather than signed URLs.
-- Link-preview DNS validation and the actual connection resolve separately, leaving a narrow DNS-rebinding window.
+- Existing deployments must complete the private-bucket cutover below; until then previously exposed storage URLs may still work.
+- Link previews pin validated DNS results to the actual connection.
 - ZIP downloads are capped (`ZIP_MAX_FILES`, default 500; `ZIP_MAX_MB`, default 1024) so one click can't stream the whole bucket through the server.
 
 **Roadmap**
-- Separate read-only *view* tokens from *manage* tokens for private items (manage keys already cover public ones).
-- Private bucket with short-lived signed URLs.
-- Pin validated IPs for link-preview connections.
 - Bind the encrypted *name/type* to the file ciphertext (AES-GCM additional data). The chunked content format already binds record order and the last record; the single-blob format used for files ≤ 1 MiB and for the metadata does not.
 - Dockerfile and containerized CI build.
 

@@ -1,5 +1,5 @@
 // Executable audit of the end-to-end encryption. These tests run the REAL browser
-// functions from public/js/app.js (extracted from the source text and evaluated against
+// functions from public/js/crypto.js (extracted from the source text and evaluated against
 // Node's WebCrypto — the same API the browser uses), so they fail if the shipped crypto
 // code ever changes in a way that weakens it. Nothing here is a re-implementation.
 import { describe, it, expect } from "vitest";
@@ -9,7 +9,7 @@ import { webcrypto as crypto } from "node:crypto";
 import { TextEncoder, TextDecoder } from "node:util";
 
 const root = path.resolve(__dirname, "..");
-const appJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
+const appJs = fs.readFileSync(path.join(root, "public/js/crypto.js"), "utf8");
 const start = appJs.indexOf("function buf2b64url(buf)");
 const endFn = appJs.indexOf("async function decryptString");
 const end = appJs.indexOf("\n}\n", endFn) + 3;
@@ -148,8 +148,9 @@ describe("links keep their key", () => {
     expect(home).toMatch(/window\.location\.replace\('\/app'\+window\.location\.search\+window\.location\.hash\)/);
   });
   it("the key is read from the fragment and scrubbed from the address bar once it has been used", () => {
-    expect(appJs).toMatch(/new URLSearchParams\(window\.location\.hash\.slice\(1\)\)\.get\('key'\)/);
-    expect(appJs).toMatch(/function scrubKeyFromUrl\(\)\{[^}]*history\.replaceState/);
+    const uiJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
+    expect(uiJs).toMatch(/new URLSearchParams\(window\.location\.hash\.slice\(1\)\)\.get\('key'\)/);
+    expect(uiJs).toMatch(/function scrubKeyFromUrl\(\)\{[^}]*history\.replaceState/);
   });
 });
 

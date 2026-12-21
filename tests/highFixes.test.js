@@ -45,7 +45,7 @@ beforeEach(() => {
   sb.upload.mockClear(); sb.remove.mockClear();
   mongoose.startSession = async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} });
   resetStorageQuotaCache();
-  delete process.env.MAX_TOTAL_STORAGE_MB;
+  process.env.MAX_TOTAL_STORAGE_MB = "0";
 });
 afterEach(() => { delete process.env.LINK_FETCH_TIMEOUT_MS; });
 
@@ -317,10 +317,10 @@ describe("H6 — upload memory/storage abuse backstops", () => {
       File.aggregate.mockResolvedValue([]);
       expect((await hasStorageRoom(500 * 1024, File)).ok).toBe(true);
     });
-    it("fails OPEN if the aggregate errors (a DB hiccup must not block every upload)", async () => {
+    it("fails CLOSED if the aggregate errors", async () => {
       process.env.MAX_TOTAL_STORAGE_MB = "1";
       File.aggregate.mockRejectedValue(new Error("db down"));
-      expect((await hasStorageRoom(1, File)).ok).toBe(true);
+      expect((await hasStorageRoom(1, File)).ok).toBe(false);
     });
     it("uploadFile answers 507 and stores nothing when full", async () => {
       process.env.MAX_TOTAL_STORAGE_MB = "1";

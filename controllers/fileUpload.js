@@ -16,6 +16,7 @@ import { newObjectPath, rotateObjectPath, undoRotation } from "../utils/storageP
 import { validateEncryptedMeta, encVersionOf } from "../utils/encMeta.js";
 import { toClientFile } from "../utils/clientView.js";
 import { serverError } from "../utils/httpError.js";
+import { privateStorageEnabled, storageReadUrl } from "../utils/storageRead.js";
 import { hasStorageRoom } from "../utils/storageQuota.js";
 import { withTokenRetry } from "../utils/tokenRetry.js";
 
@@ -209,6 +210,7 @@ export const uploadFile = async (req, res) => {
     }
 
     const isEncrypted = req.body.encrypted === "true";
+    if (!isEncrypted && !(process.env.NODE_ENV === "test" && process.env.ALLOW_LEGACY_PLAINTEXT_UPLOADS === "true")) return res.status(400).json({ message: "End-to-end encryption is required for new files" });
 
     // ── Client-side-encrypted (zero-knowledge) upload ─────────────────────
     // req.file.buffer is AES-256-GCM ciphertext produced entirely in the
@@ -257,7 +259,7 @@ export const uploadFile = async (req, res) => {
         // (?token= or X-Share-Token) — otherwise anyone could drop junk
         // ciphertext into somebody else's vault.
         if (!canMutateFolder(req, vaultFolder)) {
-          return res.status(403).json({ message: "This vault is private — a valid share token is required to upload into it" });
+          return res.status(403).json({ message: "Only the vault owner can upload into it" });
         }
       }
 
@@ -388,10 +390,11 @@ const THUMB_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",
 const mirrorLinkImage = async (imageUrl) => {
   try {
     const { buffer, contentType } = await safeFetchImage(imageUrl);
+    if (!(await hasStorageRoom(buffer.length, File)).ok) return null;
     const path = newObjectPath(`thumb.${THUMB_EXT[contentType]}`);
     const { error } = await supabase.storage.from(BUCKET).upload(path, buffer, { contentType, upsert: false });
     if (error) throw new Error(error.message);
-    return { path, url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl };
+    return { path, size: buffer.length, url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl };
   } catch (e) {
     console.warn(`Link preview image not mirrored: ${e.message}`);
     return null;
@@ -449,6 +452,7 @@ export const createLink = async (req, res) => {
       filePath:        mirrored ? mirrored.path : undefined, // lets delete/purge clean the thumbnail up too
       linkDomain:      sanitizeOriginalName(domain),
       fileType:        "text/x-url",
+      fileSize:        mirrored?.size || 0,
       shareToken:      generateToken(),
       visibility:      visibility === "private" ? "private" : "public",
     }));
@@ -707,7 +711,7 @@ const streamFile = async (req, res, disposition) => {
     return res.status(403).json({ message: "This file is private — a valid share token is required" });
   }
 
-  const sourceUrl = file.fileUrl || file.cloudinaryUrl;
+  const sourceUrl = await storageReadUrl(supabase, BUCKET, file);
   if (!sourceUrl) return res.status(404).json({ message: "File URL missing" });
 
   // A PUBLIC file's bytes are already served straight from storage's CDN (the gallery
@@ -721,7 +725,7 @@ const streamFile = async (req, res, disposition) => {
   // the forced-download rule for anything that isn't inline-safe. Set
   // REDIRECT_PUBLIC_DOWNLOADS=false to keep proxying everything.
   const gatedFile = file.visibility === "private" || file.encrypted || folder?.visibility === "private";
-  if (!gatedFile && file.fileUrl && process.env.REDIRECT_PUBLIC_DOWNLOADS !== "false") {
+  if (!privateStorageEnabled() && !gatedFile && file.fileUrl && process.env.REDIRECT_PUBLIC_DOWNLOADS !== "false") {
     const mimeType = (file.fileType || "application/octet-stream").toLowerCase();
     const inline = disposition === "inline" && INLINE_SAFE_TYPES.has(mimeType);
     const target = inline
@@ -769,7 +773,7 @@ const streamFile = async (req, res, disposition) => {
   // origin. Everything else (html, xml, svg, js, text…) is forced to download
   // and sandboxed — an uploaded .html served inline here would be same-origin
   // stored XSS with access to every visitor's saved share tokens.
-  const mime = (file.fileType || "application/octet-stream").toLowerCase();
+  const mime = file.itemType === "link" ? ({ png: "image/png", jpg: "image/jpeg", gif: "image/gif", webp: "image/webp" }[file.filePath?.split(".").pop()] || "application/octet-stream") : (file.fileType || "application/octet-stream").toLowerCase();
   const inlineOk = disposition === "inline" && INLINE_SAFE_TYPES.has(mime);
   res.setHeader("Content-Disposition",
     `${inlineOk ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encoded}`);
@@ -792,7 +796,7 @@ const streamFile = async (req, res, disposition) => {
   // Token-gated bytes must not sit in shared caches after the token is revoked —
   // and that includes a public file that lives in a private folder.
   const gated = gatedFile;
-  res.setHeader("Cache-Control", gated ? "private, no-store" : "public, max-age=3600");
+  res.setHeader("Cache-Control", (gated || privateStorageEnabled()) ? "private, no-store" : "public, max-age=3600");
 
   // pipeline() (unlike a bare .pipe()) tears the source down when the client
   // disconnects, so no socket or buffer is left dangling on either side.

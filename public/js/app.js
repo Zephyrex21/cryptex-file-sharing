@@ -56,112 +56,6 @@ function scrubKeyFromUrl(){
 }
 let pendingDecryptKey=null;  // key parsed from location.hash on page load, if any
 
-function buf2b64url(buf){
-  let bin='';const bytes=new Uint8Array(buf);
-  for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-}
-function b64url2buf(s){
-  const pad=(4-s.length%4)%4;
-  const b64=s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat(pad);
-  const bin=atob(b64);const bytes=new Uint8Array(bin.length);
-  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-  return bytes.buffer;
-}
-function buf2b64(buf){
-  let bin='';const bytes=new Uint8Array(buf);
-  for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
-  return btoa(bin);
-}
-function b642buf(s){
-  const bin=atob(s);const bytes=new Uint8Array(bin.length);
-  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-  return bytes.buffer;
-}
-async function genAesKey(){
-  return crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);
-}
-async function exportKeyB64url(key){
-  return buf2b64url(await crypto.subtle.exportKey('raw',key));
-}
-async function importKeyB64url(str){
-  return crypto.subtle.importKey('raw',b64url2buf(str),{name:'AES-GCM'},true,['encrypt','decrypt']);
-}
-// Every call generates its OWN fresh random IV — required for GCM safety.
-// Reusing an IV under the same key across two different plaintexts (e.g.
-// content + filename) breaks GCM's authentication guarantee entirely, so
-// content/name/mimetype each get an independent IV, never shared.
-async function encryptBuffer(key,arrayBuffer){
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,arrayBuffer);
-  return{ciphertext,ivB64:buf2b64(iv)};
-}
-async function decryptBuffer(key,ciphertextBuf,ivB64){
-  const iv=new Uint8Array(b642buf(ivB64));
-  return crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertextBuf);
-}
-// ── Chunked encryption (format v2) ───────────────────────────────────────────
-// A single AES-GCM call needs the WHOLE file as one buffer — so encrypting or
-// decrypting a 50 MB file held the plaintext, the ciphertext and a Blob copy in
-// memory at once (~150 MB), which crashes tabs on phones. Files over 1 MiB are now
-// encrypted in 1 MiB records:   record = IV(12) | AES-GCM(chunk)  .
-//  • every record has its own fresh random IV (the same rule as everything else here);
-//  • the record's authenticated data binds its INDEX and a LAST-RECORD flag, so a
-//    server (or anyone on the path) can't reorder, duplicate, drop or append records
-//    without the tag check failing — truncating at a record boundary changes which
-//    record is "last", so that fails too;
-//  • memory stays at ~one chunk plus the output, and the browser can keep the Blob
-//    parts off the JS heap.
-// Small files (≤ 1 MiB) keep the original single-blob format (v1) — and every file
-// already stored in v1 still decrypts, via decryptFileResponse() below.
-const ENC_CHUNK_BYTES=1048576,ENC_RECORD_OVERHEAD=28; // 12-byte IV + 16-byte tag
-const ENC_RECORD_BYTES=ENC_CHUNK_BYTES+ENC_RECORD_OVERHEAD;
-function chunkAad(index,isLast){
-  const a=new Uint8Array(8);a[0]=0x43;a[1]=0x58;a[2]=0x32; // "CX2"
-  a[3]=isLast?1:0;new DataView(a.buffer).setUint32(4,index);return a;
-}
-function encryptedSizeOf(plainBytes){ // what the server will receive for a plaintext of this size
-  return plainBytes<=ENC_CHUNK_BYTES?plainBytes+16:plainBytes+ENC_RECORD_OVERHEAD*Math.ceil(plainBytes/ENC_CHUNK_BYTES);
-}
-async function encryptFileChunked(key,file){
-  const total=Math.max(1,Math.ceil(file.size/ENC_CHUNK_BYTES)),parts=[];
-  for(let i=0;i<total;i++){
-    const plain=await file.slice(i*ENC_CHUNK_BYTES,Math.min(file.size,(i+1)*ENC_CHUNK_BYTES)).arrayBuffer();
-    const iv=crypto.getRandomValues(new Uint8Array(12));
-    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:chunkAad(i,i===total-1)},key,plain);
-    parts.push(iv,ct);
-  }
-  return new Blob(parts,{type:'application/octet-stream'});
-}
-async function decryptChunkedBlob(key,blob,type){
-  const size=blob.size;
-  if(size<ENC_RECORD_OVERHEAD||(size%ENC_RECORD_BYTES!==0&&size%ENC_RECORD_BYTES<ENC_RECORD_OVERHEAD))throw new Error('Malformed encrypted file');
-  const total=Math.ceil(size/ENC_RECORD_BYTES),out=[];
-  for(let i=0;i<total;i++){
-    const rec=new Uint8Array(await blob.slice(i*ENC_RECORD_BYTES,Math.min(size,(i+1)*ENC_RECORD_BYTES)).arrayBuffer());
-    out.push(await crypto.subtle.decrypt({name:'AES-GCM',iv:rec.subarray(0,12),additionalData:chunkAad(i,i===total-1)},key,rec.subarray(12)));
-  }
-  return new Blob(out,{type:type||'application/octet-stream'});
-}
-// Decrypts a fetched ciphertext response into a plaintext Blob, whichever format
-// the file was stored in (f.encVersion is 2 for chunked files, absent/1 for the rest).
-async function decryptFileResponse(key,res,f,type){
-  if(f.encVersion===2){
-    const cipher=res.blob?await res.blob():new Blob([await res.arrayBuffer()]);
-    return decryptChunkedBlob(key,cipher,type);
-  }
-  const plain=await decryptBuffer(key,await res.arrayBuffer(),f.encryptionIV);
-  return new Blob([plain],{type:type||'application/octet-stream'});
-}
-async function encryptString(key,str){
-  const{ciphertext,ivB64}=await encryptBuffer(key,new TextEncoder().encode(str));
-  return{cipherB64:buf2b64(ciphertext),ivB64};
-}
-async function decryptString(key,cipherB64,ivB64){
-  const plain=await decryptBuffer(key,b642buf(cipherB64),ivB64);
-  return new TextDecoder().decode(plain);
-}
-
 // ── Ownership keys ──────────────────────────────────────────────────────────
 // Every item you create comes back with a random management key (the server only
 // keeps its hash). It's what lets YOU — and nobody else — rename, delete or
@@ -206,7 +100,7 @@ function moveTokensToHeaders(url){
 const _nativeFetch=window.fetch.bind(window);
 window.fetch=function(input,init){
   try{
-    if(typeof input==='string'&&/\/api\/(files|folders)(\/|$)/.test(input)){
+    if(typeof input==='string'&&input.startsWith('/api/')&&/^\/api\/(files|folders)(\/|$)/.test(input)){
       const method=String((init&&init.method)||'GET').toUpperCase();
       let extra={};
       const moved=moveTokensToHeaders(input);
@@ -321,7 +215,7 @@ document.getElementById('folderSearchInput').addEventListener('input',e=>{
 });
 document.getElementById('tInput').addEventListener('keydown',e=>{if(e.key==='Enter')accessByToken();});
 document.getElementById('tokenModal').addEventListener('click',e=>{if(e.target===document.getElementById('tokenModal'))closeTokenModal();});
-document.getElementById('privRevealModal').addEventListener('click',e=>{if(e.target===document.getElementById('privRevealModal'))document.getElementById('privRevealModal').classList.remove('open');});
+document.getElementById('privRevealModal').addEventListener('click',e=>{if(e.target===document.getElementById('privRevealModal')&&!waitingForShareAck)document.getElementById('privRevealModal').classList.remove('open');});
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
@@ -353,17 +247,7 @@ document.querySelectorAll('.vtab').forEach(v=>v.addEventListener('click',()=>{
 
 // ── Upload ─────────────────────────────────────────────────────────────────
 const fInput=document.getElementById('fInput'),uzone=document.getElementById('uzone'),pickBtn=document.getElementById('pickBtn');
-const fInputDefaultAccept=fInput.getAttribute('accept');
-// Encrypted mode accepts any file type (see doUpload below for why) — so the
-// native picker's type filter is relaxed to match while the toggle is on,
-// otherwise "Choose Files" would silently hide files drag-and-drop can
-// already accept, which would be a confusing inconsistency.
-document.getElementById('encToggle')?.addEventListener('change',e=>{
-  if(e.target.checked)fInput.removeAttribute('accept');
-  else fInput.setAttribute('accept',fInputDefaultAccept);
-  refreshVaultSelect();
-  document.getElementById('vaultSelectWrap').style.display=e.target.checked?'block':'none';
-});
+fInput.removeAttribute("accept");
 // Populated with encrypted folders we actually hold the key for this
 // session (encKeyCache) — a vault we don't have the key to can't be
 // uploaded into anyway, so it's never worth listing.
@@ -372,7 +256,7 @@ function refreshVaultSelect(){
   const current=sel.value;
   // Vaults are private, so the PUBLIC folder list (allFolders) reloads without them;
   // anything we hold a key for is still resolvable from the known-items registry.
-  const vaults=[...encKeyCache.keys()].map(id=>findKnownFolder(id)).filter(f=>f&&f.encrypted);
+  const vaults=[...encKeyCache.keys()].map(id=>findKnownFolder(id)).filter(f=>f&&f.encrypted&&loadManageKeys()[f._id]);
   sel.innerHTML='<option value="">Standalone (its own key)</option>'+vaults.map(f=>`<option value="${f._id}">${escH(f.name)}</option>`).join('');
   if(vaults.some(f=>f._id===current))sel.value=current;
 }
@@ -409,7 +293,7 @@ function celebrateIfFirstTime(key,originEl){
   celebrate(originEl);
 }
 pickBtn.addEventListener('click',e=>{e.stopPropagation();fInput.click();});
-uzone.addEventListener('click',e=>{if(!e.target.closest('#pickBtn'))fInput.click();});
+uzone.addEventListener('click',e=>{if(!e.target.closest('#pickBtn,#vaultSelectWrap,.encryption-required,#fInput'))fInput.click();});
 fInput.addEventListener('change',()=>{[...fInput.files].forEach(doUpload);fInput.value='';});
 document.addEventListener('dragover',e=>e.preventDefault());
 uzone.addEventListener('dragenter',e=>{e.preventDefault();uzone.classList.add('drag-over');});
@@ -442,13 +326,18 @@ function normalizeCodeFileType(file){
   if(!canonical||file.type===canonical)return file;
   return new File([file],file.name,{type:canonical});
 }
-let queue=[],busy=false,batchTotal=0;
+let queue=[],busy=false,batchTotal=0,waitingForShareAck=false;
+function resumeEncryptedQueue(){
+  if(!waitingForShareAck)return;
+  waitingForShareAck=false;
+  if(!busy)proc();
+}
 // Snapshotted per-file at drop/pick time, not read again later — so toggling
 // the switch mid-batch never changes files already queued.
 function doUpload(f){
   f=normalizeCodeFileType(f);
-  const encrypt=document.getElementById('encToggle')?.checked||false;
-  const vaultFolderId=encrypt?(document.getElementById('vaultSelect')?.value||null):null;
+  const encrypt=true;
+  const vaultFolderId=document.getElementById('vaultSelect')?.value||null;
   // The MIME allowlist exists so unencrypted content can be verified against
   // its claimed type server-side (see verifyMagicBytes in the backend). An
   // encrypted upload is opaque ciphertext by definition — the server can't
@@ -460,32 +349,14 @@ function doUpload(f){
   queue.push({file:f,encrypt,vaultFolderId});batchTotal++;proc();
 }
 function proc(){
-  if(busy||!queue.length)return;
+  if(busy||waitingForShareAck||!queue.length)return;
   busy=true;const item=queue.shift();const f=item.file;
   const pos=batchTotal-queue.length; // 1-indexed position of this file within the batch
   const pw=document.getElementById('prog'),pf=document.getElementById('pFill'),pn=document.getElementById('pName'),pp=document.getElementById('pPct'),ptr=pw.querySelector('.prog-track');
   pn.textContent=batchTotal>1?`${f.name} · ${pos} of ${batchTotal}`:f.name;
   pf.classList.remove('success');pf.style.width='0%';pp.textContent='0%';pw.classList.add('show');uzone.classList.add('busy');
 
-  if(item.encrypt){uploadEncrypted(f,pos,{pw,pf,pn,pp,ptr},item.vaultFolderId);return;}
-
-  const fd=new FormData();fd.append('file',f);
-  const xhr=new XMLHttpRequest();
-  xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);pf.style.width=p+'%';pp.textContent=p+'%';}};
-  xhr.onload=()=>{
-    busy=false;
-    if(xhr.status===201){
-      try{const d=JSON.parse(xhr.responseText);saveManageKey(d.file&&d.file._id,d.manageKey);}catch{}
-      pf.style.width='100%';pp.textContent='100%';toast(`${f.name} uploaded!`,'success');
-      celebrateIfFirstTime('cv-first-upload',uzone);
-      const isLast=queue.length===0;
-      if(isLast){pf.classList.add('success');pp.innerHTML=ICONS.check+' Done';ptr.classList.add('pop');}
-      setTimeout(()=>{if(!busy){pw.classList.remove('show');uzone.classList.remove('busy');pf.classList.remove('success');ptr.classList.remove('pop');}loadFiles();proc();},isLast?1000:750); // `busy`: a file dropped during this delay already started — keep ITS progress bar
-    }
-    else{let m='Upload failed';try{m=JSON.parse(xhr.responseText).message||m;}catch{}toast(m,'error');pw.classList.remove('show');uzone.classList.remove('busy');proc();}
-  };
-  xhr.onerror=()=>{busy=false;toast('Server unreachable','error');pw.classList.remove('show');uzone.classList.remove('busy');proc();};
-  xhr.open('POST',`${API}/upload`);xhr.send(fd);
+  uploadEncrypted(f,pos,{pw,pf,pn,pp,ptr},item.vaultFolderId);
 }
 
 // ── Encrypted upload ─────────────────────────────────────────────────────
@@ -494,13 +365,14 @@ function proc(){
 // crypto helpers above and controllers/fileUpload.js for the matching
 // server-side contract (which skips content verification here on purpose,
 // since it structurally cannot inspect ciphertext).
+const vaultKeyAvailable=id=>encKeyCache.has(id);
 async function uploadEncrypted(f,pos,ui,vaultFolderId){
   const{pw,pf,pn,pp,ptr}=ui;
   try{
     // Uploads into a vault must present that vault's token (the server rejects
     // anything else) — look it up before spending time encrypting.
     const vaultItem=vaultFolderId?findKnownFolder(vaultFolderId):null;
-    if(vaultFolderId&&!(vaultItem&&vaultItem.shareToken)){
+    if(vaultFolderId&&!(vaultItem&&vaultItem.shareToken&&vaultKeyAvailable(vaultFolderId)&&loadManageKeys()[vaultFolderId])){
       busy=false;toast('This vault\'s link token isn\'t available — reopen the vault from its link, then retry','error');
       pw.classList.remove('show');uzone.classList.remove('busy');proc();return;
     }
@@ -556,7 +428,7 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
           toast(`${f.name} added to ${vault?'"'+vault.name+'"':'vault'} ${ICONS.lock}`,'success');
         }else{
           toast(`${f.name} encrypted & uploaded ${ICONS.lock}`,'success');
-          if(file)openEncryptedRevealModal(file);
+          if(file){waitingForShareAck=true;openEncryptedRevealModal(file);}
         }
       }else{
         let m='Upload failed';try{m=JSON.parse(xhr.responseText).message||m;}catch{}
@@ -565,7 +437,7 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
     };
     xhr.onerror=()=>{busy=false;toast('Server unreachable','error');pw.classList.remove('show');uzone.classList.remove('busy');proc();};
     xhr.open('POST',`${API}/upload`);
-    if(vaultItem&&vaultItem.shareToken)xhr.setRequestHeader('X-Share-Token',vaultItem.shareToken);
+    if(vaultItem&&vaultItem.shareToken){xhr.setRequestHeader('X-Share-Token',vaultItem.shareToken);xhr.setRequestHeader('X-Manage-Key',loadManageKeys()[vaultFolderId]);}
     xhr.send(fd);
   }catch(err){
     busy=false;
@@ -709,7 +581,7 @@ function renderAll(){
 const GALLERY_BATCH=60;let galleryLimit=GALLERY_BATCH,gallerySig='';
 function mkShowMore(remaining){
   const d=document.createElement('div');d.id='showMoreWrap';d.className='show-more-wrap';
-  d.innerHTML=`<button class="show-more-btn" type="button" onclick="showMoreFiles()">Show ${Math.min(remaining,GALLERY_BATCH)} more <span>(${remaining} remaining)</span></button>`;
+  d.innerHTML=`<button class="show-more-btn" type="button" data-cv-click="showMoreFiles()">Show ${Math.min(remaining,GALLERY_BATCH)} more <span>(${remaining} remaining)</span></button>`;
   return d;
 }
 function showMoreFiles(){
@@ -763,33 +635,40 @@ function mkLThumb(f){
 }
 
 const isLink=m=>m==='text/x-url';
+function filterOwnerActions(root,item){
+  if(!root||!item||loadManageKeys()[item._id])return;
+  for(const button of root.querySelectorAll('[data-cv-click]')){
+    const action=button.getAttribute('data-cv-click');
+    if(/^(renameFilePr|renameFolderPr|delFile|delFolderConfirm|delFileFromModal|delFolderFromModal|toggleVis|toggleFolderVis|showAtf|removeFromFolder|makeFilePublic|makeFolderPublic|openSharePanel)\(/.test(action))button.hidden=true;
+  }
+}
 function mkActionsGrid(f,v,primaryBtn){
   return`<div class="cact-row">
     ${primaryBtn}
-    <button class="cact" title="Copy Token" onclick="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
-    <button class="cact" title="Properties" onclick="showProp('${f._id}')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>
-    <button class="cact" title="Rename" onclick="renameFilePr('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+    <button class="cact" title="Copy Token" data-cv-click="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
+    <button class="cact" title="Properties" data-cv-click="showProp('${f._id}')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>
+    <button class="cact" title="Rename" data-cv-click="renameFilePr('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
     <div class="cact-sep"></div>
-    <button class="cact cact-vis-${v==='public'?'pub':'priv'}" id="visBtn-${f._id}" title="${v==='public'?'Make private':'Click to make public'}" onclick="toggleVis('${f._id}','${v}')">${v==='public'?'<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>
-    <button class="cact" title="${(folderCtx||f.folderId)?'Remove from folder':'Add to folder'}" onclick="${(folderCtx||f.folderId)?`removeFromFolder('${folderCtx||f.folderId}','${f._id}')`:`showAtf('${f._id}')`}"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
-    <button class="cact cact-del" title="Delete" onclick="delFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
+    <button class="cact cact-vis-${v==='public'?'pub':'priv'}" id="visBtn-${f._id}" title="${v==='public'?'Make private':'Click to make public'}" data-cv-click="toggleVis('${f._id}','${v}')">${v==='public'?'<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>
+    <button class="cact" title="${(folderCtx||f.folderId)?'Remove from folder':'Add to folder'}" data-cv-click="${(folderCtx||f.folderId)?`removeFromFolder('${folderCtx||f.folderId}','${f._id}')`:`showAtf('${f._id}')`}"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+    <button class="cact cact-del" title="Delete" data-cv-click="delFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
   </div>`;
 }
 function mkActionsList(f,v,primaryBtn){
   return`<div class="lacts">
     ${primaryBtn}
-    <button class="lact la-tok" title="Copy Token" onclick="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
-    <button class="lact" title="Properties" onclick="showProp('${f._id}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>
-    <button class="lact" title="Rename" onclick="renameFilePr('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
-    <button class="lact la-vis-${v==='public'?'pub':'priv'}" id="visBtn-${f._id}" title="${v==='public'?'Public — click to make private':'Private — click to make public'}" onclick="toggleVis('${f._id}','${v}')">${v==='public'?'<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>
-    <button class="lact ${(folderCtx||f.folderId)?'la-rmfolder':'la-folder'}" title="${(folderCtx||f.folderId)?'Remove from folder':'Add to folder'}" onclick="${(folderCtx||f.folderId)?`removeFromFolder('${folderCtx||f.folderId}','${f._id}')`:`showAtf('${f._id}')`}"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
-    <button class="lact la-del" title="Delete" onclick="delFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
+    <button class="lact la-tok" title="Copy Token" data-cv-click="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
+    <button class="lact" title="Properties" data-cv-click="showProp('${f._id}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></button>
+    <button class="lact" title="Rename" data-cv-click="renameFilePr('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+    <button class="lact la-vis-${v==='public'?'pub':'priv'}" id="visBtn-${f._id}" title="${v==='public'?'Public — click to make private':'Private — click to make public'}" data-cv-click="toggleVis('${f._id}','${v}')">${v==='public'?'<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>
+    <button class="lact ${(folderCtx||f.folderId)?'la-rmfolder':'la-folder'}" title="${(folderCtx||f.folderId)?'Remove from folder':'Add to folder'}" data-cv-click="${(folderCtx||f.folderId)?`removeFromFolder('${folderCtx||f.folderId}','${f._id}')`:`showAtf('${f._id}')`}"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+    <button class="lact la-del" title="Delete" data-cv-click="delFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
   </div>`;
 }
-const DL_BTN_GRID=(f)=>`<button class="cact" title="Download" onclick="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg></button>`;
-const OPEN_BTN_GRID=(f)=>`<button class="cact" title="Open Link" onclick="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>`;
-const DL_BTN_LIST=(f)=>`<button class="lact la-dl" title="Download" onclick="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg></button>`;
-const OPEN_BTN_LIST=(f)=>`<button class="lact la-dl" title="Open Link" onclick="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>`;
+const DL_BTN_GRID=(f)=>`<button class="cact" title="Download" data-cv-click="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg></button>`;
+const OPEN_BTN_GRID=(f)=>`<button class="cact" title="Open Link" data-cv-click="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>`;
+const DL_BTN_LIST=(f)=>`<button class="lact la-dl" title="Download" data-cv-click="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg></button>`;
+const OPEN_BTN_LIST=(f)=>`<button class="lact la-dl" title="Open Link" data-cv-click="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>`;
 
 // ── Bulk selection ───────────────────────────────────────────────────────
 // Selection state lives entirely client-side (a Set of file IDs) — nothing
@@ -797,7 +676,7 @@ const OPEN_BTN_LIST=(f)=>`<button class="lact la-dl" title="Open Link" onclick="
 // action (delete/zip/move) does.
 let selectMode=false;
 const selectedIds=new Set();
-const SEL_CHECK=(id)=>`<label class="sel-check" onclick="event.stopPropagation()"><input type="checkbox" ${selectedIds.has(id)?'checked':''} onchange="toggleSelect('${id}',this.checked)"/><span></span></label>`;
+const SEL_CHECK=(id)=>`<label class="sel-check" data-cv-click="event.stopPropagation()"><input type="checkbox" ${selectedIds.has(id)?'checked':''} data-cv-change="toggleSelect('${id}',this.checked)"/><span></span></label>`;
 function toggleSelectMode(){
   selectMode=!selectMode;
   document.getElementById('fc').classList.toggle('select-mode',selectMode);
@@ -858,9 +737,9 @@ function mkGrid(f,i){
   if(isLink(f.fileType)){
     d.innerHTML=`
       ${SEL_CHECK(f._id)}
-      <div class="cthumb clink-thumb" onclick="window.open('${esc(f.linkUrl)}','_blank','noopener')" style="cursor:pointer">
+      <div class="cthumb clink-thumb" data-cv-click="window.open('${esc(f.linkUrl)}','_blank','noopener')" style="cursor:pointer">
         ${isRecent(f.createdAt)?'<span class="new-badge">NEW</span>':''}
-        ${f.linkImage?`<img src="${escH(f.linkImage)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`:''}
+        ${f.linkImage?`<img src="${escH(f.linkImage.startsWith("/api/")?withReadToken(f.linkImage,f):f.linkImage)}" alt="" loading="lazy" data-cv-error="this.style.display='none';this.nextElementSibling.style.display='flex'">`:''}
         <div class="clink-fallback" style="${f.linkImage?'display:none':'display:flex'}"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></div>
         <span class="thbadge tb-link">LINK</span>
       </div>
@@ -869,12 +748,12 @@ function mkGrid(f,i){
         <div class="cmeta"><span class="tpill tp-link">LINK</span><span class="dot"></span><span>${escH(f.linkDomain||'')}</span><span class="dot"></span><span>${fmtDt(f.createdAt)}</span><span class="dot"></span><span class="vis-badge vis-${v==='public'?'pub':'priv'}">${v==='public'?'Public':'Private'}</span></div>
         ${mkActionsGrid(f,v,OPEN_BTN_GRID(f))}
       </div>`;
-    return d;
+    filterOwnerActions(d,f);return d;
   }
   const canP=isImg(f.fileType)||isVid(f.fileType)||isPdf(f.fileType);
   d.innerHTML=`
     ${SEL_CHECK(f._id)}
-    <div class="cthumb" onclick="${canP?`openPrev('${f._id}')`:''}" style="cursor:${canP?'pointer':'default'}">
+    <div class="cthumb" data-cv-click="${canP?`openPrev('${f._id}')`:''}" style="cursor:${canP?'pointer':'default'}">
       ${isRecent(f.createdAt)?'<span class="new-badge">NEW</span>':''}
       ${mkThumb(f)}
       ${canP?`<div class="cover"><span>${escH(stripExt(f.originalName))}</span></div>`:''}
@@ -885,7 +764,7 @@ function mkGrid(f,i){
       <div class="cmeta"><span class="tpill tp-${type}">${label}</span><span class="dot"></span><span>${fmtSz(f.fileSize)}</span><span class="dot"></span><span>${fmtDt(f.createdAt)}</span><span class="dot"></span><span class="vis-badge vis-${v==='public'?'pub':'priv'}">${v==='public'?'Public':'Private'}</span></div>
       ${mkActionsGrid(f,v,DL_BTN_GRID(f))}
     </div>`;
-  return d;
+  filterOwnerActions(d,f);return d;
 }
 function mkList(f,i){
   const type=tc(f.fileType),label=tl(f.fileType);
@@ -896,27 +775,27 @@ function mkList(f,i){
     d.innerHTML=`
       <div class="lrow">
         ${SEL_CHECK(f._id)}
-        <div class="lthumb llink-thumb" onclick="window.open('${esc(f.linkUrl)}','_blank','noopener')" style="cursor:pointer">${f.linkImage?`<img src="${escH(f.linkImage)}" alt="" loading="lazy" onerror="this.style.display='none'">`:`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>`}</div>
+        <div class="lthumb llink-thumb" data-cv-click="window.open('${esc(f.linkUrl)}','_blank','noopener')" style="cursor:pointer">${f.linkImage?`<img src="${escH(f.linkImage.startsWith("/api/")?withReadToken(f.linkImage,f):f.linkImage)}" alt="" loading="lazy" data-cv-error="this.style.display='none'">`:`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>`}</div>
         <div class="linfo">
           <div class="lname" title="${escH(f.originalName)}">${escH(f.originalName)}${isRecent(f.createdAt)?'<span class="new-badge-list">NEW</span>':''}</div>
           <div class="lmeta"><span class="tpill tp-link">LINK</span><span>${escH(f.linkDomain||'')}</span><span>·</span><span>${fmtDt(f.createdAt)}</span><span class="vis-badge vis-${v==='public'?'pub':'priv'}">${v==='public'?'Public':'Private'}</span></div>
         </div>
         ${mkActionsList(f,v,OPEN_BTN_LIST(f))}
       </div>`;
-    return d;
+    filterOwnerActions(d,f);return d;
   }
   const canP=isImg(f.fileType)||isVid(f.fileType)||isPdf(f.fileType);
   d.innerHTML=`
     <div class="lrow">
       ${SEL_CHECK(f._id)}
-      <div class="lthumb" onclick="${canP?`openPrev('${f._id}')`:''}" style="cursor:${canP?'pointer':'default'}">${mkLThumb(f)}</div>
+      <div class="lthumb" data-cv-click="${canP?`openPrev('${f._id}')`:''}" style="cursor:${canP?'pointer':'default'}">${mkLThumb(f)}</div>
       <div class="linfo">
         <div class="lname" title="${escH(f.originalName)}">${escH(stripExt(f.originalName))}${isRecent(f.createdAt)?'<span class="new-badge-list">NEW</span>':''}</div>
         <div class="lmeta"><span class="tpill tp-${type}">${label}</span><span>${fmtSz(f.fileSize)}</span><span>·</span><span>${fmtDt(f.createdAt)}</span><span class="vis-badge vis-${v==='public'?'pub':'priv'}">${v==='public'?'Public':'Private'}</span></div>
       </div>
       ${mkActionsList(f,v,DL_BTN_LIST(f))}
     </div>`;
-  return d;
+  filterOwnerActions(d,f);return d;
 }
 
 // ── PREVIEW ────────────────────────────────────────────────────────────────
@@ -1165,7 +1044,7 @@ function fmtDt(d){if(!d)return'';return new Date(d).toLocaleDateString('en',{mon
 // half-interpreted as an HTML entity.
 function escH(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 // For values dropped inside a single-quoted JS string in an inline handler,
-// e.g. onclick="delFile('${f._id}','${esc(name)}')". Two layers, in this
+// e.g. data-cv-click="delFile('${f._id}','${esc(name)}')". Two layers, in this
 // order: JS-escape so the string literal can't be broken out of, then
 // HTML-escape the result so it survives the attribute (the browser decodes
 // the attribute first, then runs the JS). Use escH() — NOT this — anywhere
@@ -1231,7 +1110,7 @@ function setTmodalHero(type,imgUrl){
   hero.innerHTML=(type==='img'&&imgUrl)?`<img src="${escH(imgUrl)}" alt="">`:svgIcon(type);
 }
 const tinfo=(label,value,full)=>`<div class="tinfo-item${full?' full':''}"><div class="tinfo-label">${label}</div><div class="tinfo-value">${value}</div></div>`;
-const tinfoToken=(token)=>`<div class="tinfo-item full"><div class="tinfo-label">Share Token</div><div class="tinfo-value mono">${escH(token||'-')}${token?`<button class="tinfo-copy-btn" onclick="copyToken('${esc(token)}')" title="Copy token"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>`:''}</div></div>`;
+const tinfoToken=(token)=>`<div class="tinfo-item full"><div class="tinfo-label">Share Token</div><div class="tinfo-value mono">${escH(token||'-')}${token?`<button class="tinfo-copy-btn" data-cv-click="copyToken('${esc(token)}')" title="Copy token"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg></button>`:''}</div></div>`;
 // Expiry + view-limit + token rows only make sense once something is
 // actually gated behind a token — i.e. once it's private.
 const privacyInfoRows=(item)=>(item.visibility||'public')!=='private'?'':
@@ -1254,9 +1133,10 @@ function openTokenModal(data,kind){
       ?`<div class="tmodal-info-grid">${tinfo('Domain',escH(f.linkDomain||'-'))}${tinfo('Type',typeHuman(f.fileType))}${tinfo('Added',f.createdAt?new Date(f.createdAt).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'}):'-',true)}${privacyInfoRows(f)}</div>`
       :`<div class="tmodal-info-grid">${tinfo('Size',fmtSz(f.fileSize))}${tinfo('Type',typeHuman(f.fileType))}${tinfo('Uploaded',f.createdAt?new Date(f.createdAt).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'}):'-',true)}${privacyInfoRows(f)}</div>`;
     const primaryBtn=isLink(f.fileType)
-      ?`<button class="tmodal-primary-btn" onclick="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>Open Link</button>`
-      :`<button class="tmodal-primary-btn" onclick="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg>Download</button>`;
-    ft.innerHTML=primaryBtn+(v==='private'?`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" onclick="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn" onclick="makeFilePublic('${f._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Make Public</button><button class="tmodal-sec-btn danger" onclick="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`:'');
+      ?`<button class="tmodal-primary-btn" data-cv-click="window.open('${esc(f.linkUrl)}','_blank','noopener')"><svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>Open Link</button>`
+      :`<button class="tmodal-primary-btn" data-cv-click="dlFile('${f._id}','${esc(f.originalName)}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/><path d="M20.88 18.09A5 5 0 0018 9h-1.26A8 8 0 103 16.29"/></svg>Download</button>`;
+    ft.innerHTML=primaryBtn+(v==='private'?`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" data-cv-click="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn" data-cv-click="makeFilePublic('${f._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Make Public</button><button class="tmodal-sec-btn danger" data-cv-click="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`:'');
+    filterOwnerActions(ft,f);
     tokenModalFile=f;
   }else{
     const folder=data;
@@ -1269,9 +1149,10 @@ function openTokenModal(data,kind){
     hd.innerHTML=`<div class="tmodal-title-lg" title="${escH(folder.name)}">${escH(folder.name)}</div><div class="tmodal-badges"><span class="vis-badge vis-${v==='public'?'pub':'priv'}">${v==='public'?'Public':'Private'}</span><span style="font-size:12px;color:var(--t2)">${files.length} file${files.length!==1?'s':''}</span></div>`;
     const infoGrid=`<div class="tmodal-info-grid">${tinfo('Files',files.length,true)}${privacyInfoRows(folder)}</div>`;
     bd.innerHTML=infoGrid+(files.length
-      ?`<div class="tmodal-file-list">${files.map(f=>`<div class="tmodal-file-row"><span class="tmodal-file-name" title="${escH(f.originalName)}">${escH(stripExt(f.originalName))}</span><span class="tmodal-file-meta">${isLink(f.fileType)?escH(f.linkDomain||'Link'):fmtSz(f.fileSize)}</span><button class="tmodal-dl-btn" onclick="${isLink(f.fileType)?`window.open('${esc(f.linkUrl)}','_blank','noopener')`:`dlFile('${f._id}','${esc(f.originalName)}')`}" title="${isLink(f.fileType)?'Open Link':'Download'}">${isLink(f.fileType)?`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`:`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg>`}</button></div>`).join('')}</div>`
+      ?`<div class="tmodal-file-list">${files.map(f=>`<div class="tmodal-file-row"><span class="tmodal-file-name" title="${escH(f.originalName)}">${escH(stripExt(f.originalName))}</span><span class="tmodal-file-meta">${isLink(f.fileType)?escH(f.linkDomain||'Link'):fmtSz(f.fileSize)}</span><button class="tmodal-dl-btn" data-cv-click="${isLink(f.fileType)?`window.open('${esc(f.linkUrl)}','_blank','noopener')`:`dlFile('${f._id}','${esc(f.originalName)}')`}" title="${isLink(f.fileType)?'Open Link':'Download'}">${isLink(f.fileType)?`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`:`<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg>`}</button></div>`).join('')}</div>`
       :`<div style="text-align:center;padding:24px 0;color:var(--t3);font-size:14px">This folder is empty</div>`);
-    ft.innerHTML=(files.length?`<button class="tmodal-primary-btn" onclick="downloadFolderZipFromModal()"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Download All as ZIP</button>`:'')+(v==='private'?`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" onclick="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn" onclick="makeFolderPublic('${folder._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Make Public</button><button class="tmodal-sec-btn danger" onclick="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`:'');
+    ft.innerHTML=(files.length?`<button class="tmodal-primary-btn" data-cv-click="downloadFolderZipFromModal()"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Download All as ZIP</button>`:'')+(v==='private'?`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" data-cv-click="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn" data-cv-click="makeFolderPublic('${folder._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Make Public</button><button class="tmodal-sec-btn danger" data-cv-click="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`:'');
+    filterOwnerActions(ft,folder);
     tokenModalFolder=folder; // store so delFolderFromModal can read folder name
   }
   document.getElementById('tokenModal').classList.add('open');
@@ -1292,6 +1173,7 @@ async function openEncryptedFolderTokenModal(folder){
     try{
       await renderUnlockedVaultModal(folder,key);
       encKeyCache.set(folder._id,key);
+      refreshVaultSelect();
       scrubKeyFromUrl();
       document.getElementById('tokenModal').classList.add('open');
       return;
@@ -1300,8 +1182,9 @@ async function openEncryptedFolderTokenModal(folder){
 
   setTmodalHero('lock');
   hd.innerHTML=`<div class="tmodal-title-lg">${escH(folder.name)}</div><div class="tmodal-badges"><span class="vis-badge vis-priv">${ICONS.lock} Encrypted Vault</span></div>`;
-  bd.innerHTML=`<div class="enc-unlock"><p>This is an encrypted vault — every file inside shares one key, unreadable without it.</p><input id="encKeyInput" type="text" placeholder="Paste decryption key…" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter')unlockEncryptedVault('${folder._id}')"/></div>`;
-  ft.innerHTML=`<button class="tmodal-primary-btn" onclick="unlockEncryptedVault('${folder._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Unlock Vault</button><div class="tmodal-secondary-row"><button class="tmodal-sec-btn" onclick="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" onclick="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+  bd.innerHTML=`<div class="enc-unlock"><p>This is an encrypted vault — every file inside shares one key, unreadable without it.</p><input id="encKeyInput" type="text" placeholder="Paste decryption key…" autocomplete="off" spellcheck="false" data-cv-keydown="if(event.key==='Enter')unlockEncryptedVault('${folder._id}')"/></div>`;
+  ft.innerHTML=`<button class="tmodal-primary-btn" data-cv-click="unlockEncryptedVault('${folder._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Unlock Vault</button><div class="tmodal-secondary-row"><button class="tmodal-sec-btn" data-cv-click="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" data-cv-click="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+    filterOwnerActions(ft,folder);
   document.getElementById('tokenModal').classList.add('open');
   setTimeout(()=>document.getElementById('encKeyInput')?.focus(),60);
 }
@@ -1314,6 +1197,7 @@ async function unlockEncryptedVault(id){
   try{
     await renderUnlockedVaultModal(folder,keyStr);
     encKeyCache.set(folder._id,keyStr);
+    refreshVaultSelect();
   }catch{
     toast("That key doesn't decrypt this vault — check you copied it in full",'error');
   }
@@ -1347,11 +1231,12 @@ async function renderUnlockedVaultModal(folder,keyStr){
   hd.innerHTML=`<div class="tmodal-title-lg" title="${escH(folder.name)}">${escH(folder.name)}</div><div class="tmodal-badges"><span class="vis-badge vis-priv">${ICONS.unlock} Vault Unlocked</span><span style="font-size:12px;color:var(--t2)">${decrypted.length} file${decrypted.length!==1?'s':''}</span></div>`;
   const infoGrid=`<div class="tmodal-info-grid">${tinfo('Files',decrypted.length,true)}${privacyInfoRows(folder)}</div>`;
   bd.innerHTML=infoGrid+(decrypted.length
-    ?`<div class="tmodal-file-list">${decrypted.map(f=>`<div class="tmodal-file-row"><span class="tmodal-file-name" title="${escH(f._realName)}">${escH(stripExt(f._realName))}</span><span class="tmodal-file-meta">${fmtSz(f.fileSize)}</span><button class="tmodal-dl-btn" onclick="decryptAndDownloadVaultFile('${f._id}')" title="Decrypt & Download"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg></button></div>`).join('')}</div>`
+    ?`<div class="tmodal-file-list">${decrypted.map(f=>`<div class="tmodal-file-row"><span class="tmodal-file-name" title="${escH(f._realName)}">${escH(stripExt(f._realName))}</span><span class="tmodal-file-meta">${fmtSz(f.fileSize)}</span><button class="tmodal-dl-btn" data-cv-click="decryptAndDownloadVaultFile('${f._id}')" title="Decrypt & Download"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg></button></div>`).join('')}</div>`
     :`<div style="text-align:center;padding:24px 0;color:var(--t3);font-size:14px">This vault is empty</div>`)
     +(unreadable?`<div style="margin-top:10px;font-size:12px;color:var(--t2);text-align:center">⚠ ${unreadable} file${unreadable!==1?'s':''} in this vault couldn't be decrypted with this key and ${unreadable!==1?'were':'was'} skipped.</div>`:'')
     +`<div style="margin-top:12px;font-size:12px;color:var(--t3);text-align:center">${ICONS.lock} Decrypted locally — the server never sees the plaintext.</div>`;
-  ft.innerHTML=`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" onclick="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" onclick="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+  ft.innerHTML=`<div class="tmodal-secondary-row"><button class="tmodal-sec-btn" data-cv-click="openSharePanel('folder')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" data-cv-click="delFolderFromModal('${folder._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+    filterOwnerActions(ft,folder);
 }
 async function decryptAndDownloadVaultFile(id){
   const folder=tokenModalFolder;
@@ -1401,8 +1286,9 @@ async function openEncryptedTokenModal(f){
 
   setTmodalHero('lock');
   hd.innerHTML=`<div class="tmodal-title-lg">Encrypted File</div><div class="tmodal-badges"><span class="vis-badge vis-priv">${ICONS.lock} E2E Encrypted</span></div>`;
-  bd.innerHTML=`<div class="enc-unlock"><p>This file is end-to-end encrypted — its name and contents are unreadable without the decryption key from its share link.</p><input id="encKeyInput" type="text" placeholder="Paste decryption key…" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter')unlockEncryptedFile('${f._id}')"/></div>`;
-  ft.innerHTML=`<button class="tmodal-primary-btn" onclick="unlockEncryptedFile('${f._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Unlock</button><div class="tmodal-secondary-row"><button class="tmodal-sec-btn" onclick="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" onclick="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+  bd.innerHTML=`<div class="enc-unlock"><p>This file is end-to-end encrypted — its name and contents are unreadable without the decryption key from its share link.</p><input id="encKeyInput" type="text" placeholder="Paste decryption key…" autocomplete="off" spellcheck="false" data-cv-keydown="if(event.key==='Enter')unlockEncryptedFile('${f._id}')"/></div>`;
+  ft.innerHTML=`<button class="tmodal-primary-btn" data-cv-click="unlockEncryptedFile('${f._id}')"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>Unlock</button><div class="tmodal-secondary-row"><button class="tmodal-sec-btn" data-cv-click="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" data-cv-click="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+    filterOwnerActions(ft,f);
   document.getElementById('tokenModal').classList.add('open');
   setTimeout(()=>document.getElementById('encKeyInput')?.focus(),60);
 }
@@ -1434,8 +1320,9 @@ async function renderUnlockedEncryptedModal(f,keyStr){
   setTmodalHero(t);
   hd.innerHTML=`<div class="tmodal-title-lg" title="${escH(realName)}">${escH(stripExt(realName))}</div><div class="tmodal-badges"><span class="vis-badge vis-priv">${ICONS.lock} E2E Encrypted</span><span style="font-size:12px;color:var(--t2)">${escH(label)}</span></div>`;
   bd.innerHTML=`<div class="tmodal-info-grid">${tinfo('Size',fmtSz(f.fileSize))}${tinfo('Type',typeHuman(realType))}${tinfo('Uploaded',f.createdAt?new Date(f.createdAt).toLocaleString('en',{dateStyle:'medium',timeStyle:'short'}):'-',true)}${privacyInfoRows(f)}</div><div style="margin-top:12px;font-size:12px;color:var(--t3);text-align:center">${ICONS.lock} Decrypted locally — the server never sees the plaintext.</div>`;
-  const previewBtn=canP?`<button class="tmodal-sec-btn" onclick="decryptAndPreviewEnc('${f._id}')"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>Preview</button>`:'';
-  ft.innerHTML=`<button class="tmodal-primary-btn" onclick="decryptAndDownloadEnc('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg>Decrypt & Download</button><div class="tmodal-secondary-row">${previewBtn}<button class="tmodal-sec-btn" onclick="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" onclick="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+  const previewBtn=canP?`<button class="tmodal-sec-btn" data-cv-click="decryptAndPreviewEnc('${f._id}')"><svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>Preview</button>`:'';
+  ft.innerHTML=`<button class="tmodal-primary-btn" data-cv-click="decryptAndDownloadEnc('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="8 17 12 21 16 17"/><line x1="12" y1="12" x2="12" y2="21"/></svg>Decrypt & Download</button><div class="tmodal-secondary-row">${previewBtn}<button class="tmodal-sec-btn" data-cv-click="openSharePanel('file')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 10v6M4.22 4.22l4.24 4.24m7.08 7.08l4.24 4.24M1 12h6m10 0h6M4.22 19.78l4.24-4.24m7.08-7.08l4.24-4.24"/></svg>Manage</button><button class="tmodal-sec-btn danger" data-cv-click="delFileFromModal('${f._id}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>Delete</button></div>`;
+    filterOwnerActions(ft,f);
 
   // Nice-to-have: if it's actually an image, decrypt it once more and swap
   // the generic icon hero for the real picture. Best-effort — if this fails
@@ -1520,11 +1407,12 @@ function resetPrivRevealExtras(maxViews,viewCount){
 function openSharePanel(type){
   const item=type==='folder'?tokenModalFolder:tokenModalFile;
   if(!item)return;
+  if(!loadManageKeys()[item._id])return toast('Only the creator can manage this share','error');
   // Close the Token Modal first — otherwise it stacks underneath privRevealModal
   // (double backdrop, confusing to dismiss). `item` is already captured above.
   document.getElementById('tokenModal').classList.remove('open');
   tokenModalFile=null;tokenModalFolder=null;
-  privRevealCtx={id:item._id,type,encrypted:type==='file'&&!!item.encrypted};
+  privRevealCtx={id:item._id,type,encrypted:!!item.encrypted};
   document.getElementById('prm-title').innerHTML=type==='folder'?'Manage Folder Sharing':(item.encrypted?'Manage Encrypted File Sharing '+ICONS.lock:'Manage File Sharing');
   document.getElementById('prm-sub').textContent=item.encrypted
     ?"Regenerating the token keeps the same key — use \"Copy shareable link\" again below to get the updated link"
@@ -1579,7 +1467,7 @@ function renderFolders(){
     // Defensive filter: backend already excludes private files via populate match,
     // but we filter again here in case of any stale cached data.
     const files=(curFolder.files||[]).filter(x=>(x.visibility||'public')!=='private');
-    crumb.innerHTML=`<button class="crumb-back" onclick="backToFolders()"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button><span class="crumb-sep">Folders</span><span style="color:var(--t3);margin:0 4px">/</span><span>${escH(curFolder.name)}</span>`;
+    crumb.innerHTML=`<button class="crumb-back" data-cv-click="backToFolders()"><svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg></button><span class="crumb-sep">Folders</span><span style="color:var(--t3);margin:0 4px">/</span><span>${escH(curFolder.name)}</span>`;
     btnNew.style.display='none';
     searchInput.style.display='none'; // searching folder names doesn't apply once you're inside one
     btnZip.style.display=files.length?'':'none';
@@ -1627,7 +1515,7 @@ function mkFolderCard(f,i){
   d.className='fol-card'+(f.encrypted?' fol-vault':'');d.id=`folder-${f._id}`;d.style.animationDelay=`${Math.min(i,12)*.05}s`;
   const visBtn=f.encrypted
     ?`<button class="cact cact-vis-priv" title="Encrypted vaults always stay private" disabled style="opacity:.4;cursor:not-allowed"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></button>`
-    :`<button class="cact cact-vis-${f.visibility==='public'?'pub':'priv'}" title="${f.visibility==='public'?'Make private':'Click to make public'}" onclick="toggleFolderVis('${f._id}','${f.visibility||'public'}')">${f.visibility==='public'?'<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>`;
+    :`<button class="cact cact-vis-${f.visibility==='public'?'pub':'priv'}" title="${f.visibility==='public'?'Make private':'Click to make public'}" data-cv-click="toggleFolderVis('${f._id}','${f.visibility||'public'}')">${f.visibility==='public'?'<svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>':'<svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'}</button>`;
   d.innerHTML=`
     <div class="fol-top">
       <div class="fol-ico-wrap">
@@ -1640,14 +1528,14 @@ function mkFolderCard(f,i){
       </div>
     </div>
     <div class="cact-row" style="padding:8px 14px 12px">
-      <button class="cact" title="Open folder" onclick="openFolder('${f._id}')"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
-      <button class="cact" title="Copy Token" onclick="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
-      <button class="cact" title="Rename" onclick="renameFolderPr('${f._id}','${esc(f.name)}')"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+      <button class="cact" title="Open folder" data-cv-click="openFolder('${f._id}')"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
+      <button class="cact" title="Copy Token" data-cv-click="copyToken('${f.shareToken||''}')"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg></button>
+      <button class="cact" title="Rename" data-cv-click="renameFolderPr('${f._id}','${esc(f.name)}')"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
       <div class="cact-sep"></div>
       ${visBtn}
-      <button class="cact cact-del" title="Delete folder" onclick="delFolderConfirm('${f._id}','${esc(f.name)}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
+      <button class="cact cact-del" title="Delete folder" data-cv-click="delFolderConfirm('${f._id}','${esc(f.name)}')"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg></button>
     </div>`;
-  return d;
+  filterOwnerActions(d,f);return d;
 }
 async function openFolder(id){
   try{
@@ -1783,7 +1671,7 @@ function renderAtf(){
   if(atfBulkIds){
     body.innerHTML=atfFolders.map(folder=>{
       const cnt=folder.fileCount!==undefined?folder.fileCount:(folder.files?folder.files.length:0);
-      return`<div class="atf-item"><div class="atf-item-ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></div><div class="atf-item-info"><div class="atf-item-name">${escH(folder.name)}</div><div class="atf-item-count">${cnt} file${cnt!==1?'s':''}</div></div><button class="atf-item-btn atf-btn-add" onclick="doAddToFolder('${folder._id}')">Add</button></div>`;
+      return`<div class="atf-item"><div class="atf-item-ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></div><div class="atf-item-info"><div class="atf-item-name">${escH(folder.name)}</div><div class="atf-item-count">${cnt} file${cnt!==1?'s':''}</div></div><button class="atf-item-btn atf-btn-add" data-cv-click="doAddToFolder('${folder._id}')">Add</button></div>`;
     }).join('');
     return;
   }
@@ -1792,8 +1680,8 @@ function renderAtf(){
     const inThis=file&&file.folderId&&file.folderId===folder._id;
     const cnt=folder.fileCount!==undefined?folder.fileCount:(folder.files?folder.files.length:0);
     const btn=inThis
-      ?`<button class="atf-item-btn atf-btn-rm" onclick="doRemoveFromFolder('${folder._id}')">Remove</button>`
-      :`<button class="atf-item-btn atf-btn-add" onclick="doAddToFolder('${folder._id}')">Add</button>`;
+      ?`<button class="atf-item-btn atf-btn-rm" data-cv-click="doRemoveFromFolder('${folder._id}')">Remove</button>`
+      :`<button class="atf-item-btn atf-btn-add" data-cv-click="doAddToFolder('${folder._id}')">Add</button>`;
     return`<div class="atf-item"><div class="atf-item-ico"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></div><div class="atf-item-info"><div class="atf-item-name">${escH(folder.name)}</div><div class="atf-item-count">${cnt} file${cnt!==1?'s':''}</div></div>${btn}</div>`;
   }).join('');
 }
@@ -2159,10 +2047,10 @@ function renderMyShares(){
         ${s.encrypted?'<div class="ms-hint">The decryption key isn\'t stored here — use the full link you saved when you created this.</div>':''}
       </div>
       <div class="ms-actions">
-        <button class="ms-btn" onclick="copyShareToken(${i})">Copy token</button>
-        ${s.encrypted?'':`<button class="ms-btn" onclick="copyShareLink(${i})">Copy link</button>`}
-        <button class="ms-btn" onclick="openShare(${i})">Open</button>
-        <button class="ms-btn ms-rm" onclick="removeShareAt(${i})" title="Remove from this list (doesn't delete the ${s.type==='folder'?'folder':'file'})">✕</button>
+        <button class="ms-btn" data-cv-click="copyShareToken(${i})">Copy token</button>
+        ${s.encrypted?'':`<button class="ms-btn" data-cv-click="copyShareLink(${i})">Copy link</button>`}
+        <button class="ms-btn" data-cv-click="openShare(${i})">Open</button>
+        <button class="ms-btn ms-rm" data-cv-click="removeShareAt(${i})" title="Remove from this list (doesn't delete the ${s.type==='folder'?'folder':'file'})">✕</button>
       </div>
     </div>`;
   }).join('');
@@ -2254,7 +2142,7 @@ loadFiles();
   const Q='Quick actions',G='Go to',T='Browse by type',A='App';
   const commands=[
     {group:Q,label:'Upload files',keywords:'add file picker choose',icon:'upload',kbd:['U'],run:()=>fInput.click()},
-    {group:Q,label:'Upload with end-to-end encryption',keywords:'encrypt e2e private secure',icon:'lock',run:()=>{const t=$('encToggle');if(t&&!t.checked){t.checked=true;t.dispatchEvent(new Event('change',{bubbles:true}));}fInput.click();}},
+    {group:Q,label:'Upload with end-to-end encryption',keywords:'encrypt e2e private secure',icon:'lock',run:()=>{fInput.click();}},
     {group:Q,label:'Add a link to share',keywords:'url paste website preview',icon:'link',kbd:['L'],run:()=>focusEl('linkInput')},
     {group:Q,label:'Open a private item with a token',keywords:'access code unlock',icon:'key',kbd:['T'],run:()=>focusEl('tInput')},
     {group:Q,label:'New folder',keywords:'create collection',icon:'folderPlus',kbd:['N'],run:()=>showCreateFolder()},

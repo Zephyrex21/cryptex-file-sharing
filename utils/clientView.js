@@ -4,6 +4,7 @@
 // cloudinary fields) is withheld: bytes are only reachable through the
 // token-checked /preview and /download routes, so revoking/regenerating a token
 // really does revoke access. Public items keep their URL (the gallery uses it).
+import { privateStorageEnabled } from "./storageRead.js";
 const PRIVATE_HIDDEN = ["fileUrl", "cloudinaryUrl", "filePath", "cloudinaryId"];
 
 const plain = (doc) => {
@@ -32,9 +33,14 @@ export const toClientFile = (doc, { hideStorage = false } = {}) => {
   const o = plain(doc);
   if (o && typeof o === "object") {
     delete o.manageKeyHash; // belt and braces: the schema transform already drops it
-    if (hideStorage || o.visibility === "private") for (const k of PRIVATE_HIDDEN) delete o[k];
+    const hasPath = !!o.filePath;
+    if (privateStorageEnabled() && o.itemType === "link") {
+      if (hasPath) o.linkImage = `/api/files/${o._id}/preview`;
+      else delete o.linkImage;
+    }
+    if (privateStorageEnabled() || hideStorage || o.visibility === "private") for (const k of PRIVATE_HIDDEN) delete o[k];
     const origin = storageOrigin();
-    if (o.linkImage && origin && !isOurImage(o.linkImage, origin)) delete o.linkImage;
+    if (o.linkImage && origin && !o.linkImage.startsWith("/api/files/") && !isOurImage(o.linkImage, origin)) delete o.linkImage;
   }
   return o;
 };
