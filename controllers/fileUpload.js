@@ -1,5 +1,4 @@
 import path from "path";
-import mongoose from "mongoose";
 import File from "../models/File.js";
 import Folder from "../models/Folder.js";
 import supabase from "../config/supabase.js";
@@ -19,6 +18,7 @@ import { serverError } from "../utils/httpError.js";
 import { privateStorageEnabled, storageReadUrl } from "../utils/storageRead.js";
 import { hasStorageRoom } from "../utils/storageQuota.js";
 import { withTokenRetry } from "../utils/tokenRetry.js";
+import { removeFileRecord } from "../utils/removeFileRecord.js";
 
 const BUCKET = process.env.SUPABASE_BUCKET || "cloudvault-files";
 
@@ -828,48 +828,12 @@ export const deleteFile = async (req, res) => {
   try {
     const file = await File.findById(req.params.id);
     if (!file) return res.status(404).json({ message: "Not found" });
-    // Tolerates an EXPIRED token (still must be the current one) so an owner can
-    // always remove their own file — see canDeleteFile in middleware/auth.js.
+    // Only the creator management key authorizes ordinary deletion.
     if (!canDeleteFile(req, file)) {
       return res.status(403).json({ message: mutationDeniedMessage(file) });
     }
 
-    // Order matters: the DB record goes FIRST, the storage object AFTER. If the
-    // transaction fails nothing has been touched (the file is intact and can be
-    // retried). The old order removed the bytes first, so a failing transaction
-    // left a record pointing at a file that no longer existed — a broken entry.
-    // The reverse failure (record gone, object removal fails) only strands an
-    // unreferenced object, which is logged and harmless to users.
-    const storagePath = file.filePath || file.cloudinaryId;
-
-    // Pull this file's id out of its folder's files array AND delete the
-    // file record as one atomic unit — otherwise a failure between the two
-    // could leave the Folder document with a dangling reference to a File
-    // that no longer exists (or vice versa: file gone, folder still thinks
-    // it's there).
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
-        if (file.folderId) {
-          await Folder.findByIdAndUpdate(file.folderId, { $pull: { files: file._id } }, { session });
-        }
-        await file.deleteOne({ session });
-      });
-    } finally {
-      await session.endSession();
-    }
-
-    // Best-effort and outside the transaction: an external network call has no
-    // business inside a DB transaction, and a storage hiccup must not make a
-    // successful delete look like a failure.
-    if (storagePath) {
-      try {
-        const { error } = await supabase.storage.from(BUCKET).remove([storagePath]);
-        if (error) console.warn(`Supabase remove warning (non-fatal, object orphaned): ${error.message}`);
-      } catch (e) {
-        console.warn(`Supabase remove warning (non-fatal, object orphaned): ${e.message}`);
-      }
-    }
+    await removeFileRecord(file, BUCKET);
 
     res.status(200).json({ message: "Deleted!" });
   } catch (e) { serverError(res, e); }

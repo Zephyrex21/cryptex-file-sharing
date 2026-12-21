@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Cryptex | Moderation</title>
+  <link rel="stylesheet" href="/css/admin.css">
+  <script src="/js/admin.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><a href="/">Cryptex</a><span>Operator access</span></header>
+    <section class="intro">
+      <p class="eyebrow">Moderation console</p>
+      <h1>Manage stored items</h1>
+      <p>Remove abusive or unwanted uploads. This console cannot decrypt private files or reveal share keys.</p>
+    </section>
+    <form id="unlock" autocomplete="off">
+      <label for="key">Moderation access key</label>
+      <div class="formrow"><input id="key" type="password" autocomplete="off" required maxlength="43" spellcheck="false"><button type="submit">Unlock</button></div>
+      <small>Enter the key configured by the service operator. It is never saved in this browser.</small>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="workspace" hidden>
+      <div class="toolbar"><h2>Uploads and bookmarks</h2><div><button id="refresh">Refresh</button><button id="lock">Lock</button></div></div>
+      <div id="items" class="items"></div>
+      <button id="more" hidden>Load more</button>
+    </section>
+  </main>
+</body>
+</html>

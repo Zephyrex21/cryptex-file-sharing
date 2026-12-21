@@ -62,7 +62,7 @@ const fileSchema = new mongoose.Schema(
     encryptedMimeTypeIV: { type: String, default: null },
 
     // SHA-256 (hex) of the creator's manage key — see middleware/auth.js. Absent on
-    // items created before ownership existed (those stay open, as they always were).
+    // items created before ownership existed (ordinary mutations are denied).
     manageKeyHash: { type: String, default: undefined },
 
     // ── Sharing ─────────────────────────────────────────────────────────────

@@ -10,6 +10,7 @@ import swaggerUi from "swagger-ui-express";
 import connectDB from "./config/database.js";
 import fileUploadRoutes from "./routes/FileUpload.js";
 import folderRoutes     from "./routes/folder.js";
+import moderationRoutes from "./routes/moderation.js";
 import File from "./models/File.js";
 import Folder from "./models/Folder.js";
 import supabase from "./config/supabase.js";
@@ -99,7 +100,9 @@ app.use((req, res, next) => {
 app.use(express.static(path.join(__dirname, "public"), {
   etag: true,
   setHeaders(res, filePath) {
-    if (/\.(woff2?|ttf|otf)$/i.test(filePath)) {
+    if (path.basename(filePath) === "admin.html") {
+      res.setHeader("Cache-Control", "no-store");
+    } else if (/\.(woff2?|ttf|otf)$/i.test(filePath)) {
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     } else if (/[\\/]vendor[\\/]/.test(filePath) || /\.(png|jpe?g|webp|ico|svg)$/i.test(filePath)) {
       res.setHeader("Cache-Control", "public, max-age=604800");
@@ -120,6 +123,7 @@ app.get("/readyz", (_req, res) => {
 // ── API Routes ─────────────────────────────────────────────────────────────
 app.use("/api/files",   fileUploadRoutes);
 app.use("/api/folders", folderRoutes);
+app.use("/api/moderation", moderationRoutes);
 // (The old server-side /api/qr route is gone: QR codes are generated in the
 // browser, and a route that received share links — encryption key included —
 // had no reason to exist.)
@@ -138,6 +142,10 @@ if (process.env.DISABLE_API_DOCS !== "true") {
 // pages people actually type/bookmark/link to.
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "index.html"));
+});
+app.get("/admin", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(__dirname, "public", "admin.html"));
 });
 app.get("/app", (req, res) => {
   res.sendFile(path.join(__dirname, "public", "app.html"));

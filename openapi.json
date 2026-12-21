@@ -3,7 +3,7 @@
   "info": {
     "title": "Cryptex API",
     "version": "1.0.0",
-    "description": "Accountless encrypted file sharing. New file uploads require AES-256-GCM ciphertext and metadata; legacy plaintext files remain readable. Private share tokens authorize reads only; all changes require creator management keys via X-Manage-Key. Folder moves may require multiple comma-separated keys."
+    "description": "Accountless encrypted file sharing. New file uploads require AES-256-GCM ciphertext and metadata; legacy plaintext files remain readable. Private share tokens authorize reads only; all changes require creator management keys via X-Manage-Key. Folder moves may require multiple comma-separated keys. Optional deletion-only moderation uses a separate X-Admin-Key credential and cannot decrypt or download private files."
   },
   "servers": [
     {
@@ -19,6 +19,9 @@
     },
     {
       "name": "Utility"
+    },
+    {
+      "name": "Moderation"
     }
   ],
   "components": {
@@ -167,6 +170,14 @@
           "type": "string"
         }
       }
+    },
+    "securitySchemes": {
+      "ModeratorKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Admin-Key",
+        "description": "Random operator credential; disabled unless its SHA-256 hash is configured server-side."
+      }
     }
   },
   "paths": {
@@ -253,7 +264,7 @@
             }
           },
           "400": {
-            "description": "Rejected — plaintext or invalid ciphertext metadata",
+            "description": "Rejected \u2014 plaintext or invalid ciphertext metadata",
             "content": {
               "application/json": {
                 "schema": {
@@ -269,7 +280,7 @@
             "description": "Declared upload size is over the 50 MB limit (rejected before the body is read)"
           },
           "503": {
-            "description": "Too many uploads in flight at once — retry after the `Retry-After` seconds"
+            "description": "Too many uploads in flight at once \u2014 retry after the `Retry-After` seconds"
           },
           "507": {
             "description": "Storage quota exceeded or unavailable"
@@ -357,7 +368,7 @@
             "name": "token",
             "in": "path",
             "required": true,
-            "description": "Share token — 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
+            "description": "Share token \u2014 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
             "schema": {
               "type": "string"
             }
@@ -547,7 +558,7 @@
           "Files"
         ],
         "summary": "Save an external URL as a shareable link item",
-        "description": "Server fetches the URL server-side to extract an OG title/image, with SSRF protections (private IP ranges, redirect re-validation) — see controllers/linkPreview.js.",
+        "description": "Server fetches the URL server-side to extract an OG title/image, with SSRF protections (private IP ranges, redirect re-validation) \u2014 see controllers/linkPreview.js.",
         "requestBody": {
           "required": true,
           "content": {
@@ -754,7 +765,7 @@
             "name": "token",
             "in": "path",
             "required": true,
-            "description": "Share token — 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
+            "description": "Share token \u2014 10 lowercase letters/digits (older items: 6 chars or 16-char hex)",
             "schema": {
               "type": "string"
             }
@@ -824,6 +835,106 @@
           }
         },
         "description": "Requires the original creator management key in X-Manage-Key. Share tokens authorize reads only."
+      }
+    },
+    "/moderation/files": {
+      "get": {
+        "tags": [
+          "Moderation"
+        ],
+        "summary": "List minimal metadata for moderation",
+        "security": [
+          {
+            "ModeratorKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            },
+            "description": "Pagination cursor from the previous response"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 50 items with nextCursor; no tokens, private filenames or storage paths"
+          },
+          "401": {
+            "description": "Invalid credential"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Moderation disabled"
+          }
+        }
+      }
+    },
+    "/moderation/files/{id}": {
+      "delete": {
+        "tags": [
+          "Moderation"
+        ],
+        "summary": "Permanently remove an item (no decryption access)",
+        "security": [
+          {
+            "ModeratorKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{24}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirmId"
+                ],
+                "properties": {
+                  "confirmId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Record removed; storageRemoved indicates whether storage cleanup succeeded"
+          },
+          "400": {
+            "description": "Invalid or unconfirmed ID"
+          },
+          "401": {
+            "description": "Invalid credential"
+          },
+          "404": {
+            "description": "Item not found"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Moderation disabled"
+          }
+        }
       }
     }
   }

@@ -58,8 +58,39 @@ try {
   assert.equal(uploads,2);
   await page.getByRole("button",{name:"Got it"}).click();
   assert.equal(await page.locator("#privRevealModal.open").count(),0);
+  // The operator interface never caches or stores its credential. Exercise
+  // real DOM interactions and confirm only the moderation route receives it.
+  const adminKey = "z".repeat(43), adminId = "1".repeat(24);
+  let deleted = false;
+  await page.route("**/api/moderation/files**", async route => {
+    const req = route.request();
+    assert.equal(req.headers()["x-admin-key"], adminKey);
+    if (req.method() === "DELETE") {
+      assert.equal(req.url().split("/").at(-1), adminId);
+      assert.equal(JSON.parse(req.postData()).confirmId, adminId);
+      deleted = true;
+      await route.fulfill({json:{deleted:true,storageRemoved:true,message:"Item deleted"}});
+    } else await route.fulfill({json:{items:[{id:adminId,label:"<script>unsafe label</script>",kind:"file",bytes:42,visibility:"public",encrypted:false}],nextCursor:null}});
+  });
+  await page.goto(base + "/admin.html");
+  await page.locator("#key").fill(adminKey);
+  await page.getByRole("button",{name:"Unlock"}).click();
+  await page.locator(".item").waitFor();
+  assert.equal(await page.locator(".item strong").innerText(),"<script>unsafe label</script>");
+  assert.equal(await page.locator(".item script").count(),0);
+  assert.equal(await page.locator("#key").inputValue(),"");
+  assert.equal(await page.evaluate(k=>JSON.stringify([localStorage,sessionStorage]).includes(k),adminKey),false);
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  assert.equal(deleted,false);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  await page.waitForFunction(()=>!document.querySelector(".item"));
+  assert.equal(deleted,true);
+  await page.getByRole("button",{name:"Lock",exact:true}).click();
+  assert.equal(await page.locator("#workspace").isVisible(),false);
   assert.deepEqual(errors,[]);
-  console.log("Real Chromium: navigation, CSP, modal actions, mandatory E2EE, ciphertext request, multi-file link acknowledgement passed.");
+  console.log("Real Chromium: navigation, CSP, modal actions, mandatory E2EE, ciphertext request, multi-file link acknowledgement and moderation console passed.");
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));

@@ -1,0 +1,66 @@
+# Cryptex operations and moderation
+
+## Operator setup: delete any uploaded item
+
+Moderation is disabled unless a valid `ADMIN_MODERATION_KEY_HASH` is configured.
+Generate a random 32-byte credential on your own computer (Node.js installed):
+
+```bash
+node -e "const c=require('node:crypto'); const k=c.randomBytes(32).toString('base64url'); console.log('KEY:',k); console.log('HASH:',c.createHash('sha256').update(k).digest('hex'))"
+```
+
+1. Save the **KEY** in your password manager. Do not send it in chat, put it in a URL or commit it to Git.
+2. In the Render dashboard for the service whose URL ends in `-9243.onrender.com`, open Environment. Add `ADMIN_MODERATION_KEY_HASH` with the **HASH** value, not the key.
+3. Save and deploy the service. Visit `/admin` over HTTPS and paste the KEY.
+4. Review the identifier, timestamp, size, encryption state and public legacy label, then confirm an individual deletion. Press **Lock** when finished.
+
+The browser holds the credential only in page memory. It clears it on lock or navigation; it is not
+stored in cookies, browser storage, URL, or application source. The server compares a SHA-256 digest
+in constant time and rate-limits authentication failures and operator requests. Rotate by generating a
+new key/hash and redeploying; remove the environment value to disable moderation. The credential
+does not authorize normal download, preview, owner mutation, token reset, folder administration or decryption.
+
+Private and encrypted filenames are not shown. Use an item's identifier, timestamp and size to
+identify ciphertext. A public legacy label may be shown, but no share token, owner secret or object
+URL is returned. The operation removes the metadata record and folder membership in a MongoDB
+transaction; it then attempts storage removal and reports a warning if cleanup fails.
+Review structured `moderator_delete` logs and storage removal warnings. The logs are operational,
+not a tamper-proof audit ledger. Do not perform destructive tests on real user data.
+
+## Deployment checklist
+
+- Build: `npm ci`; start: `npm start`.
+- Check trusted proxy settings and configure `/readyz` as the Render HTTP health-check path.
+- Confirm that MongoDB has transaction support and the Supabase service role remains server-side.
+- Keep private storage enabled; verify legacy links before changing existing bucket visibility.
+- Check `/healthz`, `/readyz`, and `/app` after deployment. Test upload/share/download in a dedicated test environment.
+- Use the production repository's main branch as the deployment source; synchronize reviewed code from the public development repo without force-pushing.
+- Monitor logs, rate limiting, disk/storage pressure and readiness. No external alerting provider is configured by default.
+
+## Private bucket migration
+
+Existing public object URLs can bypass application access controls until the bucket is private.
+First deploy and verify server-mediated signed reads using `STORAGE_PRIVATE_MODE=true`.
+Run against the intended environment locally with secrets set:
+
+```bash
+npm run storage:private
+```
+
+Review the dry-run output, verify existing application share links and plan the interruption of
+old direct storage URLs. Only after confirming those consequences:
+
+```bash
+npm run storage:private -- --apply
+```
+
+Test application download/preview and ensure unauthenticated direct storage access is denied.
+Use a **dedicated private** test bucket for `npm run test:storage` (set `SUPABASE_TEST_BUCKET`).
+It uploads and removes a test canary. Never use the production bucket for that test.
+
+## Incident response
+
+Rotate the operator credential if disclosed, revoke or rotate affected share tokens where appropriate,
+and review deployment and storage logs. Removing an item cannot erase previously downloaded copies.
+If metadata removal succeeds but object removal fails, use the secure Supabase dashboard or server logs
+to reconcile only the corresponding object; avoid blanket bucket or folder deletions.

@@ -168,7 +168,7 @@ router.get("/:id",                fileReadLimiter, getSingleFile);
 // Visibility toggle — must come before /:id (PATCH) to avoid swallowing it
 // Rename/visibility/delete now check the item's own private-token state
 // inside the controller itself (see canMutateFile in middleware/auth.js) —
-// a public file is open to anyone, a private one needs its current token.
+// ordinary mutations require the creator management key, regardless of visibility.
 // Same limiter as token lookup: with a token now checked per-request here
 // too, these are just as much a guessing target.
 router.patch("/:id/visibility",   tokenLookupLimiter, setVisibility);

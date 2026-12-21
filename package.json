@@ -1,7 +1,7 @@
 {
   "name": "cryptex-file-sharing",
   "version": "1.0.0",
-  "description": "Cryptex — token-based file sharing with optional end-to-end encryption (MERN + Supabase Storage)",
+  "description": "Cryptex — token-based file sharing with mandatory encryption for new file uploads (MERN + Supabase Storage)",
   "main": "index.js",
   "type": "module",
   "scripts": {

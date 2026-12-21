@@ -6,8 +6,8 @@ believed. Every claim marked ✔ is covered by an automated test you can run (`n
 ## Secure defaults
 
 New file uploads must be encrypted. Older plaintext files and URL bookmarks are not retroactively
-encrypted. Read tokens never authorize mutation; only an item's creator management key does.
-Ownerless legacy items are read-only, not claimable by the first visitor. Storage reads are signed on
+encrypted. Read tokens never authorize mutation; ordinary mutations require an item's creator management key. An optional, separate operator credential authorizes deletion only.
+Ownerless legacy items are read-only to ordinary visitors; the operator may remove them through moderation. Storage reads are signed on
 the server and never expose signed URLs, but a previously public bucket must still be switched to private
 after deployment verification (see README migration runbook). The server cannot prove arbitrary ciphertext
 is genuinely encrypted or detect malware within it.
@@ -29,7 +29,7 @@ is genuinely encrypted or detect malware within it.
 ## What is protected (✔ = tested)
 | Threat | Result |
 |---|---|
-| Server / database / Supabase storage compromised, or a curious operator | Sees ciphertext only. ✔ no server code reads a key; no model can hold one |
+| Server / database / Supabase storage compromised, or a curious operator | Sees encrypted contents and encrypted filename/MIME metadata, plus operational metadata; legacy plaintext and bookmarks are not protected. No server key escrow. |
 | Network observer, server access logs, reverse proxies | Key is never in a URL path/query, header or body ✔ (e2e key canary S24) |
 | Ciphertext, name or IV modified in storage | Detected: GCM authentication fails, nothing is returned ✔ |
 | Wrong or guessed key | Decrypts nothing. 256-bit keys are not guessable ✔ |
@@ -54,17 +54,17 @@ is genuinely encrypted or detect malware within it.
    link is *opened*, not how many follow-up requests that view makes.
 5. **Integrity of *which* ciphertext goes with *which* name is not bound** (tracked in `tests/cryptoAudit.test.js`).
    A party who can write the database could swap two files' encrypted names, or substitute one file's ciphertext for
-   another *within the same vault/key*. They cannot read or forge content. *Planned: AAD-bound format v2.*
+   another *within the same vault/key*. They cannot read or forge content. *Planned: bind file identity and encrypted metadata in a future format.*
 6. Endpoint malware, shoulder-surfing and screenshots are out of scope.
 7. **A passphrase on top of the link** (so link-alone is not enough) is not implemented yet.
 
 ## Access control hardening (audit fixes)
 | Threat | Result |
 |---|---|
-| Upload an arbitrary binary as `application/octet-stream` to dodge the file-type allowlist | Rejected: plain uploads must resolve to an allowed, content-verified type; the content check fails closed ✔ |
+| Upload an arbitrary binary as `application/octet-stream` to dodge the file-type allowlist | New plaintext file uploads are rejected; encrypted payload metadata is shape-validated. The server cannot inspect encrypted plaintext. |
 | Read a file in a *private folder* by its bare id / old URL | Needs the folder's current token; storage URLs are never listed for those files and are rotated when a file goes behind a private folder ✔ |
 | Keep reading an encrypted file after its link expired or was regenerated | Ciphertext needs the current token ✔ |
-| Delete, rename or privatise (and take the only new token of) someone else's *public* item | Needs the creator's manage key; only a hash is stored ✔ |
+| Delete, rename or privatise (and take the only new token of) someone else's *public* item | Needs the creator's manage key on ordinary routes; only its hash is stored ✔. Operator deletion is separately authorized. |
 | Deleting a private folder spilled its files into the public gallery | Its files become private instead ✔ |
 | Batch-ZIP of files that sit in a private folder | Excluded ✔ |
 | Unbounded ZIP / abandoned downloads holding storage connections open | Entries stream one at a time, abort when the client disconnects, and are capped ✔ |
@@ -75,6 +75,16 @@ is genuinely encrypted or detect malware within it.
 | An uploaded `.html`/`.svg`/`.js` rendering as a page on the storage domain | Stored as `text/plain`; the real type stays in the database ✔ |
 | Share tokens in URLs / access logs | Every `fetch()` sends them as headers; only links, `<img>`/`<video>` and downloads (which can't set headers) still use `?token=` ✔ |
 | Reordering / truncating / appending chunks of a large encrypted file | Chunk index and a last-chunk flag are authenticated per record ✔ |
+
+## Operator moderation
+
+The optional `/admin` console uses a separately generated 256-bit credential; only its SHA-256
+hash is configured in `ADMIN_MODERATION_KEY_HASH`. It is disabled by default, rate-limited,
+and accepts only `X-Admin-Key` (not query parameters, cookies or share tokens).
+It can list minimal operational metadata and delete an item, including legacy ownerless records,
+but does not disclose private names, tokens, file locators or decryption material, and cannot
+authorize ordinary file access or mutations. An operator can cause loss of availability by design;
+a holder of the full encrypted link may already retain a copy. See [the runbook](docs/OPERATIONS.md).
 
 ## Reporting
 Please open a private security advisory on the GitHub repository rather than a public issue.
