@@ -22,7 +22,7 @@ GitHub Actions runs the supported Node matrix and pins browser runner OS for rep
 - Private files and folders cannot be accessed with only a bare ID; signed upstream URLs are not exposed.
 - Admin routes are disabled by default, reject invalid credentials, and return only allowlisted metadata.
 - A moderation credential cannot authorize ordinary file reads, owner deletion or folder mutation.
-- Operator deletion needs an exact ID confirmation and reports incomplete storage cleanup honestly.
+- Operator deletion needs an exact ID confirmation and reports incomplete storage cleanup honestly. Chromium tests the inventory filters, details, selection, cancelled and confirmed bulk deletion, and locking. Search is limited to public plaintext labels or exact item IDs.
 - Folder membership and file records are removed together; object storage removal follows commit.
 
 ## Manual release smoke test (dedicated test environment)

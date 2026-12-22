@@ -12,7 +12,9 @@ node -e "const c=require('node:crypto'); const k=c.randomBytes(32).toString('bas
 1. Save the **KEY** in your password manager. Do not send it in chat, put it in a URL or commit it to Git.
 2. In the Render dashboard for the service whose URL ends in `-9243.onrender.com`, open Environment. Add `ADMIN_MODERATION_KEY_HASH` with the **HASH** value, not the key.
 3. Save and deploy the service. Visit `/admin` over HTTPS and paste the KEY.
-4. Review the identifier, timestamp, size, encryption state and public legacy label, then confirm an individual deletion. Press **Lock** when finished.
+4. Review inventory totals and estimated storage against the configured quota. Search by exact item ID or public plaintext label; filter by type, visibility, and encryption, and sort by age.
+5. Use Details to inspect safe metadata or copy an ID. Export the currently loaded inventory as JSON if needed. Select up to 20 entries and confirm a bulk deletion, or delete a single item. Review the outcome and any cleanup warnings.
+6. Press **Lock** when finished. The console also locks after 15 minutes of inactivity and clears inventory, credentials and session activity from the page.
 
 The browser holds the credential only in page memory. It clears it on lock or navigation; it is not
 stored in cookies, browser storage, URL, or application source. The server compares a SHA-256 digest
@@ -22,7 +24,7 @@ does not authorize normal download, preview, owner mutation, token reset, folder
 
 Private and encrypted filenames are not shown. Use an item's identifier, timestamp and size to
 identify ciphertext. A public legacy label may be shown, but no share token, owner secret or object
-URL is returned. The operation removes the metadata record and folder membership in a MongoDB
+URL is returned. Bulk actions run individual confirmed requests sequentially. A failed entry stays in the inventory; a rate limit stops remaining deletions. Session activity is local and is cleared on lock; durable logs are server-side. The operation removes the metadata record and folder membership in a MongoDB
 transaction; it then attempts storage removal and reports a warning if cleanup fails.
 Review structured `moderator_delete` logs and storage removal warnings. The logs are operational,
 not a tamper-proof audit ledger. Do not perform destructive tests on real user data.

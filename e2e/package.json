@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Optional end-to-end smoke test for the Cryptex frontend. Kept separate so the main app's package.json is untouched.",
   "scripts": {
-    "test": "node scenarios.mjs",
+    "test": "node scenarios.mjs && node admin.mjs",
     "test:browser": "node browser.mjs"
   },
   "devDependencies": {

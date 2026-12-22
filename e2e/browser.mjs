@@ -60,33 +60,53 @@ try {
   assert.equal(await page.locator("#privRevealModal.open").count(),0);
   // The operator interface never caches or stores its credential. Exercise
   // real DOM interactions and confirm only the moderation route receives it.
-  const adminKey = "z".repeat(43), adminId = "1".repeat(24);
+  const adminKey = "z".repeat(43), adminId = "1".repeat(24), adminId2 = "2".repeat(24);
   let deleted = false;
+  let adminDeleted = new Set();
+  const itemFixture = [{id:adminId,label:"<script>unsafe label</script>",kind:"file",bytes:42,visibility:"public",encrypted:false},{id:adminId2,label:"Encrypted file",kind:"file",bytes:100,visibility:"private",encrypted:true}];
+  await page.route("**/api/moderation/stats", async route => {
+    assert.equal(route.request().headers()["x-admin-key"],adminKey);
+    await route.fulfill({json:{total:2-adminDeleted.size,encrypted:1,links:0,public:1,bytes:142,capBytes:10000}});
+  });
   await page.route("**/api/moderation/files**", async route => {
     const req = route.request();
     assert.equal(req.headers()["x-admin-key"], adminKey);
     if (req.method() === "DELETE") {
-      assert.equal(req.url().split("/").at(-1), adminId);
-      assert.equal(JSON.parse(req.postData()).confirmId, adminId);
-      deleted = true;
+      const id = req.url().split("/").at(-1);
+      assert(itemFixture.some(i=>i.id===id));
+      assert.equal(JSON.parse(req.postData()).confirmId, id);
+      adminDeleted.add(id); deleted = true;
       await route.fulfill({json:{deleted:true,storageRemoved:true,message:"Item deleted"}});
-    } else await route.fulfill({json:{items:[{id:adminId,label:"<script>unsafe label</script>",kind:"file",bytes:42,visibility:"public",encrypted:false}],nextCursor:null}});
+    } else { const q = new URL(req.url()).searchParams; await route.fulfill({json:{items:itemFixture.filter(i=>!adminDeleted.has(i.id) && (!q.get("encryption") || i.encrypted === (q.get("encryption")==="encrypted"))),nextCursor:null}}); }
   });
   await page.goto(base + "/admin.html");
   await page.locator("#key").fill(adminKey);
   await page.getByRole("button",{name:"Unlock"}).click();
-  await page.locator(".item").waitFor();
-  assert.equal(await page.locator(".item strong").innerText(),"<script>unsafe label</script>");
+  await page.locator(".item").first().waitFor();
+  assert.equal(await page.locator(".item strong").first().innerText(),"<script>unsafe label</script>");
   assert.equal(await page.locator(".item script").count(),0);
   assert.equal(await page.locator("#key").inputValue(),"");
   assert.equal(await page.evaluate(k=>JSON.stringify([localStorage,sessionStorage]).includes(k),adminKey),false);
+  await page.waitForFunction(()=>document.querySelector("#total").textContent==="2");
+  await page.getByRole("button",{name:"Details",exact:true}).first().click();
+  await page.locator("#details[open]").waitFor();
+  assert.match(await page.locator("#detail-fields").innerText(),new RegExp(adminId));
+  await page.locator("#close-details").click();
+  await page.locator("#encryption").selectOption("encrypted");
+  await page.waitForFunction(()=>document.querySelectorAll(".item").length===1);
+  assert.match(await page.locator(".item strong").innerText(),/Encrypted file/);
+  await page.locator("#filter-reset").click();
+  await page.waitForFunction(()=>document.querySelectorAll(".item").length===2);
+  await page.locator("#select-all").check();
+  assert.equal(await page.locator("#selected-count").innerText(),"2 selected");
   page.once("dialog", dialog => dialog.dismiss());
-  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  await page.getByRole("button",{name:"Delete selected",exact:true}).click();
   assert.equal(deleted,false);
   page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  await page.getByRole("button",{name:"Delete selected",exact:true}).click();
   await page.waitForFunction(()=>!document.querySelector(".item"));
   assert.equal(deleted,true);
+  assert.equal(adminDeleted.size,2);
   await page.getByRole("button",{name:"Lock",exact:true}).click();
   assert.equal(await page.locator("#workspace").isVisible(),false);
   assert.deepEqual(errors,[]);

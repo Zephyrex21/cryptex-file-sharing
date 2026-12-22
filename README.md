@@ -28,7 +28,7 @@ capability. The service operator can optionally enable a deletion-only moderatio
 | Sharing | Access tokens, encrypted share links, expiration, view limits and token rotation. |
 | Organization | Folders, encrypted vaults, searchable gallery, previews and ZIP downloads for supported unencrypted files. |
 | Ownership | Independent 256-bit management keys for creator-authorized mutation; recipient tokens are read-only. |
-| Moderation | Optional operator console to list minimal metadata and remove individual uploads or bookmarks. No decryption or owner-key access. |
+| Moderation | Optional dashboard with inventory search, metrics, metadata export and confirmed single/bulk removal. No decryption or owner-key access. |
 | Reliability | Bounded upload concurrency, request rate limits, storage quota, health and readiness routes, graceful shutdown. |
 
 Legacy plaintext files and link bookmarks are not retroactively encrypted. Folder names and operational metadata remain visible to the service. The server cannot validate the plaintext inside ciphertext. See [SECURITY.md](SECURITY.md) for the trust model and limitations.
@@ -103,7 +103,7 @@ See [.env.example](.env.example) for the complete configuration and [operator ru
 | Visitor | Read public legacy items; upload encrypted files |
 | Recipient | Read via valid token; decrypt locally with complete link |
 | Creator | Authorized item mutations with its management key |
-| Operator | List minimal moderation metadata; permanently remove one item at a time |
+| Operator | Review inventory and recorded storage; remove items individually or in bounded batches |
 | Nobody via the server | Recover an absent encryption key or decrypt an encrypted upload |
 
 The administrator can remove private or ownerless legacy items, but cannot use the moderation key
@@ -118,7 +118,8 @@ The OpenAPI specification is in [openapi.json](openapi.json). Interactive docume
 | --- | --- |
 | `/api/files` | File listing, upload, token lookup, preview, download and creator mutations |
 | `/api/folders` | Folder and encrypted vault operations |
-| `GET /api/moderation/files` | Operator-only paginated item inventory |
+| `GET /api/moderation/files` | Operator-only searchable, filtered, paginated inventory |
+| `GET /api/moderation/stats` | Operator-only aggregate metadata statistics |
 | `DELETE /api/moderation/files/:id` | Operator-only deletion, with exact ID confirmation |
 | `GET /healthz` | Process liveness |
 | `GET /readyz` | MongoDB readiness |

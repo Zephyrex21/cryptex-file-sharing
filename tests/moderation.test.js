@@ -3,8 +3,8 @@ import express from "express";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 
-const mock = vi.hoisted(() => ({ find: vi.fn(), findById: vi.fn(), remove: vi.fn() }));
-vi.mock("../models/File.js", () => ({ default: { find: mock.find, findById: mock.findById } }));
+const mock = vi.hoisted(() => ({ find: vi.fn(), findById: vi.fn(), remove: vi.fn(), aggregate: vi.fn() }));
+vi.mock("../models/File.js", () => ({ default: { find: mock.find, findById: mock.findById, aggregate: mock.aggregate } }));
 vi.mock("../utils/removeFileRecord.js", () => ({ removeFileRecord: mock.remove }));
 const { default: moderation } = await import("../routes/moderation.js");
 const { canReadFile, canDeleteFile, canMutateFolder } = await import("../middleware/auth.js");
@@ -31,6 +31,7 @@ beforeEach(() => {
   mock.find.mockReturnValue({ select: vi.fn().mockReturnThis(), sort: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
     lean: vi.fn().mockResolvedValue([{ _id: id, encrypted: true, originalName: "SECRET", visibility: "private", fileSize: 42,
       shareToken: "token-secret", manageKeyHash: "hash-secret", filePath: "path-secret", encryptedName: "name-secret" }]) });
+  mock.aggregate.mockResolvedValue([{ total: 5, encrypted: 3, links: 1, public: 2, bytes: 12345 }]);
   mock.findById.mockResolvedValue({ _id: id, encrypted: true, visibility: "private" });
   mock.remove.mockResolvedValue({ storageRemoved: true });
 });
@@ -54,6 +55,31 @@ describe("moderation boundary", () => {
     const data = await res.json();
     expect(data.items[0]).toEqual({ id, kind: "file", label: "Encrypted file", bytes: 42, encrypted: true, visibility: "private" });
     expect(JSON.stringify(data)).not.toContain("secret"); expect(JSON.stringify(data)).not.toContain("SECRET");
+  });
+  it("requires authorization for inventory totals", async () => {
+    expect((await request("/stats", {}, "")).status).toBe(401);
+    expect(mock.aggregate).not.toHaveBeenCalled();
+    const response = await request("/stats");
+    expect(await response.json()).toMatchObject({ total: 5, encrypted: 3, links: 1, public: 2, bytes: 12345 });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+  it("limits name search to public plaintext labels and escapes regex", async () => {
+    expect((await request("/files?q=" + encodeURIComponent("a.*[b]") + "&kind=file&encryption=plain&sort=oldest")).status).toBe(200);
+    const filter = mock.find.mock.calls[0][0];
+    expect(filter.$and).toContainEqual({ originalName: { $regex: "a\\.\\*\\[b\\]", $options: "i" },
+      visibility: "public", encrypted: { $ne: true }, folderId: null });
+    expect(filter.$and).toContainEqual({ itemType: { $ne: "link" } });
+    expect(mock.find.mock.results[0].value.sort).toHaveBeenCalledWith({ _id: 1 });
+  });
+  it("supports exact ID search even for restricted items", async () => {
+    await request("/files?q=" + id + "&visibility=folder&before=" + id + "&sort=oldest");
+    expect(mock.find.mock.calls[0][0].$and).toContainEqual({ _id: { $gt: id } });
+    expect(mock.find.mock.calls[0][0].$and).toContainEqual({ folderId: { $ne: null } });
+    expect(mock.find.mock.calls[0][0].$and.at(-1).$or[0]).toEqual({ _id: id });
+  });
+  it("rejects malformed filter values instead of injecting query objects", async () => {
+    expect((await request("/files?kind=bad")).status).toBe(400);
+    expect((await request("/files?q=" + "a".repeat(101))).status).toBe(400);
   });
   it("rejects malformed cursor", async () => { expect((await request("/files?before=x")).status).toBe(400); });
   it("rejects deletion without matching confirmation and unauthorized deletion", async () => {

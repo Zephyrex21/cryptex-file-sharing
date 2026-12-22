@@ -4,29 +4,63 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>Cryptex | Moderation</title>
+  <title>Cryptex | Control center</title>
+  <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/css/admin.css">
   <script src="/js/admin.js" defer></script>
 </head>
 <body>
-  <main>
-    <header><a href="/">Cryptex</a><span>Operator access</span></header>
-    <section class="intro">
-      <p class="eyebrow">Moderation console</p>
-      <h1>Manage stored items</h1>
-      <p>Remove abusive or unwanted uploads. This console cannot decrypt private files or reveal share keys.</p>
-    </section>
-    <form id="unlock" autocomplete="off">
+<header class="topbar">
+  <a class="brand" href="/"><img src="/favicon.svg" alt="" width="35" height="35"><span>Cryptex <small>Control center</small></span></a>
+  <div class="top-actions"><span class="session" id="session"><i></i> Locked</span><button class="icon-btn" id="theme" aria-label="Toggle theme">Theme</button><button id="lock" hidden>Lock</button></div>
+</header>
+<main>
+  <section id="gate" class="gate">
+    <div class="gate-content">
+      <span class="kicker">Administrator access</span>
+      <h1>Control your<br> Cryptex workspace.</h1>
+      <p>Review inventory, monitor capacity and remove unwanted uploads without accessing private content.</p>
+      <div class="privacy-note"><span class="dot"></span> Encryption keys remain exclusively with users.</div>
+    </div>
+    <form id="unlock" class="panel unlock" autocomplete="off">
+      <h2>Unlock console</h2><p>Enter your operator credential to continue.</p>
       <label for="key">Moderation access key</label>
-      <div class="formrow"><input id="key" type="password" autocomplete="off" required maxlength="43" spellcheck="false"><button type="submit">Unlock</button></div>
-      <small>Enter the key configured by the service operator. It is never saved in this browser.</small>
+      <div class="password-field"><input id="key" type="password" autocomplete="off" required maxlength="43" spellcheck="false" placeholder="Enter your key"><button type="button" id="reveal" aria-label="Show access key">Show</button></div>
+      <button class="primary" type="submit">Unlock</button>
+      <small>Your key is kept in memory only. The console locks after 15 minutes of inactivity.</small>
     </form>
-    <p id="status" role="status" aria-live="polite"></p>
-    <section id="workspace" hidden>
-      <div class="toolbar"><h2>Uploads and bookmarks</h2><div><button id="refresh">Refresh</button><button id="lock">Lock</button></div></div>
-      <div id="items" class="items"></div>
-      <button id="more" hidden>Load more</button>
+  </section>
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+  <section id="workspace" hidden>
+    <nav class="subnav" aria-label="Control center navigation"><a href="#overview">Overview</a><a href="#inventory">Inventory</a><a href="#activity">Session activity</a><a href="/app" target="_blank" rel="noopener noreferrer">Open Vault ↗</a></nav>
+    <section id="overview">
+      <div class="section-head"><div><span class="kicker">Operator workspace</span><h1>Overview</h1><p>Manage all uploads and bookmarks on your instance.</p></div><button id="refresh">Refresh data</button></div>
+      <div class="stats">
+        <article class="metric"><span>Total items</span><strong id="total">—</strong><small id="public-note">Public and restricted items</small></article>
+        <article class="metric"><span>Encrypted files</span><strong id="encrypted">—</strong><small>Content remains private</small></article>
+        <article class="metric"><span>Bookmarks</span><strong id="links">—</strong><small>Shared web links</small></article>
+        <article class="metric"><span>Recorded storage</span><strong id="storage">—</strong><progress id="quota" max="100" value="0" hidden></progress><small id="quota-note">Metadata estimate, not provider billing</small></article>
+      </div>
     </section>
-  </main>
+    <section id="inventory" class="panel inventory">
+      <div class="section-head"><div><h2>Inventory</h2><p id="inventory-note">Browse and filter stored items.</p></div><button id="export">Export loaded data</button></div>
+      <form id="filters" class="filters">
+        <div class="search-field"><label for="search">Search inventory</label><input id="search" maxlength="100" placeholder="Public label or exact item ID"><button type="submit">Search</button></div>
+        <div><label for="kind">Type</label><select id="kind"><option value="">All types</option><option value="file">Files</option><option value="link">Bookmarks</option></select></div>
+        <div><label for="visibility">Visibility</label><select id="visibility"><option value="">All visibility</option><option value="public">Public</option><option value="private">Private</option><option value="folder">In folder</option></select></div>
+        <div><label for="encryption">Encryption</label><select id="encryption"><option value="">All states</option><option value="encrypted">Encrypted</option><option value="plain">Unencrypted</option></select></div>
+        <div><label for="sort">Sort</label><select id="sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></div>
+        <button type="button" id="filter-reset">Reset</button>
+      </form>
+      <div class="selection"><label><input type="checkbox" id="select-all"> Select loaded items (max 20)</label><span id="selected-count">0 selected</span><button id="bulk-delete" class="danger" disabled>Delete selected</button></div>
+      <div class="table-head"><span>Item</span><span>Size</span><span>Created</span><span>Actions</span></div>
+      <div id="items" class="items"></div>
+      <div id="empty" class="empty" hidden>No items match your current filters.</div>
+      <footer class="inventory-footer"><span id="loaded">0 loaded</span><button id="more" hidden>Load more</button></footer>
+    </section>
+    <section id="activity" class="panel activity"><div class="section-head"><div><h2>Session activity</h2><p>Actions from this login only. Permanent audit records are in server logs.</p></div><button id="clear-activity">Clear view</button></div><div id="activity-list">No actions yet.</div></section>
+  </section>
+</main>
+<dialog id="details"><div class="dialog-head"><h2>Item details</h2><button id="close-details" aria-label="Close details">Close</button></div><dl id="detail-fields"></dl><div class="dialog-actions"><button id="copy-detail">Copy ID</button><button id="delete-detail" class="danger">Delete item</button></div></dialog>
 </body>
 </html>

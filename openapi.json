@@ -857,6 +857,64 @@
               "pattern": "^[a-fA-F0-9]{24}$"
             },
             "description": "Pagination cursor from the previous response"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Exact item ID or literal public plaintext label search"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "file",
+                "link"
+              ]
+            },
+            "description": "Item kind"
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "public",
+                "private",
+                "folder"
+              ]
+            },
+            "description": "Visibility or folder membership"
+          },
+          {
+            "name": "encryption",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "encrypted",
+                "plain"
+              ]
+            },
+            "description": "Encryption status"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "newest",
+                "oldest"
+              ]
+            },
+            "description": "Cursor order; preserve filters when paging"
           }
         ],
         "responses": {
@@ -927,6 +985,33 @@
           },
           "404": {
             "description": "Item not found"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Moderation disabled"
+          }
+        }
+      }
+    },
+    "/moderation/stats": {
+      "get": {
+        "tags": [
+          "Moderation"
+        ],
+        "summary": "Aggregate inventory metadata and configured quota",
+        "security": [
+          {
+            "ModeratorKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts, recorded bytes, and configured quota; not actual provider billing"
+          },
+          "401": {
+            "description": "Invalid credential"
           },
           "429": {
             "description": "Rate limited"
