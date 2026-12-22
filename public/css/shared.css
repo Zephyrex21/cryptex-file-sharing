@@ -64,35 +64,11 @@
   --nav-glass:rgba(20,20,28,0.45);--nav-glass-strong:rgba(20,20,28,0.65);--nav-glass-border:rgba(255,255,255,0.08);
 }
 html{scroll-behavior:smooth;scrollbar-gutter:stable}
-html.is-loading{overflow:hidden}
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
 }
 body{font-family:var(--font);background:var(--bg);color:var(--t1);min-height:100vh;-webkit-font-smoothing:antialiased;transition:background .22s var(--ease),color .22s var(--ease);overflow-x:hidden}
-/* ── Preloader ────────────────────────────────────────────────────────────
-   Full-screen, same colour as the page so there's never a flash under it.
-   EVERYTHING that moves here is transform/opacity, so it runs on the
-   compositor and can't be stalled by the page loading behind it (the old bar
-   animated width + margin-left, i.e. layout, every frame — exactly while the
-   main thread was busiest). The scroll lock is html.is-loading, paired with
-   scrollbar-gutter:stable above, so lifting it no longer shifts the page by a
-   scrollbar width. Dismissal logic lives in shared.js. */
-.preloader{position:fixed;inset:0;z-index:99999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;transition:opacity .25s var(--ease-out);will-change:opacity}
-.preloader.hidden{opacity:0;pointer-events:none}
-.preloader-mark{transition:transform .6s var(--ease-out),opacity .45s var(--ease)}
-.preloader.hidden .preloader-mark{transform:scale(1.22);opacity:0}
-.preloader.hidden .preloader-bar{opacity:0}
-.preloader-mark .lmark{width:56px;height:56px;border-radius:16px;animation:preloaderPulse 1.6s ease-in-out infinite}
-.preloader-mark .lmark svg{width:28px;height:28px}
-@keyframes preloaderPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
-.preloader-bar{position:relative;width:120px;height:3px;border-radius:99px;background:var(--bg2);overflow:hidden;transition:opacity .3s var(--ease)}
-.preloader-fill{position:absolute;left:0;top:0;width:45%;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--acc),var(--acc2));animation:preloaderSlide 1.25s cubic-bezier(.65,0,.35,1) infinite;will-change:transform}
-@keyframes preloaderSlide{0%{transform:translateX(-100%)}100%{transform:translateX(222%)}}
-@media(prefers-reduced-motion:reduce){
-  .preloader-mark .lmark{animation:none}
-  .preloader-fill{animation:none;transform:translateX(0);width:70%}
-}
 .orbs{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
 .cgrid{position:absolute;top:0;left:0;right:-26px;bottom:-26px;background-image:radial-gradient(circle,var(--b2) 1px,transparent 1px);background-size:26px 26px;opacity:.4;animation:driftGrid 70s linear infinite;will-change:transform}
 /* The dot pattern repeats every 26px, so sliding the (26px-oversized) layer by
@@ -243,3 +219,5 @@ html.cmdk-open{overflow:hidden}
   outline: 2px solid var(--acc);
   outline-offset: 3px;
 }
+
+@media(max-width:760px){.cgrid{animation:none;will-change:auto}}

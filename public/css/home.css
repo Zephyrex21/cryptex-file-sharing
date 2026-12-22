@@ -411,7 +411,7 @@
 .feat-tag{font-size:9.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#fff;background:linear-gradient(135deg,var(--acc),var(--acc2));padding:2.5px 8px;border-radius:99px}
 .feat-row-hl .feat-row-ico{box-shadow:0 0 0 1px var(--accg)}
 /* Scroll-triggered reveal — elements fade/lift into place once, the first time they enter view */
-.js .reveal{opacity:0;transform:translate3d(0,16px,0);transition:opacity .9s var(--ease-out),transform .9s var(--ease-out)}
+.js .reveal{opacity:0;transform:translate3d(0,16px,0);transition:opacity .25s var(--ease-out),transform .25s var(--ease-out)}
 .js .reveal.revealed{opacity:1;transform:none}
 @media(prefers-reduced-motion:reduce){.js .reveal{opacity:1;transform:none;transition:none}}
 @media(max-width:900px){
@@ -540,15 +540,15 @@
    fade — so the intro plays in view rather than finishing behind it. Only
    opacity/transform move. The hidden start state exists only when JS is
    running (.js) and motion is allowed, so nothing can be stranded invisible. */
-@media(prefers-reduced-motion:no-preference){
-  .js:not(.is-ready) .hero-copy>*{opacity:0}
-  .js.is-ready .hero-copy>*{animation:rise .35s var(--ease-out) both;animation-delay:calc(var(--i,0)*35ms)}
-  .hero-copy>:nth-child(1){--i:0}.hero-copy>:nth-child(2){--i:1}.hero-copy>:nth-child(3){--i:2}.hero-copy>:nth-child(4){--i:3}.hero-copy>:nth-child(5){--i:4}
-  .js:not(.is-ready) nav{opacity:0}
-  .js.is-ready nav{animation:fadeIn .25s var(--ease-out) both}
-  .js:not(.is-ready) .aes-highlight::after{transform:scaleX(0)}
-  .js.is-ready .aes-highlight::after{animation:markerIn .35s var(--ease-out) .25s both}
-}
+/* Real content is visible on the first paint; keep illustration motion separate. */
 @keyframes rise{from{opacity:0;transform:translate3d(0,1.5rem,0)}to{opacity:1;transform:none}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 @keyframes markerIn{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+
+/* Preserve the designed illustrations on small screens without the ongoing
+   animation/rasterization cost. Desktop scenes retain their motion. */
+@media(max-width:760px){
+  .vs-scene *,.vs-scene *::before,.vs-scene *::after,
+  .fs-scene *,.fs-scene *::before,.fs-scene *::after{animation:none!important}
+  .js .vs-scene .vs-item,.js .fs-scene .fs-item{opacity:1!important}
+}

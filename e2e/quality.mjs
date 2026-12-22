@@ -39,12 +39,14 @@ try {
     for (const [name, route] of [["home", "/"], ["vault", "/app"], ["admin", "/admin"]]) {
       await page.goto(`http://127.0.0.1:${server.address().port}${route}`, { waitUntil: "load" });
       if (name === "vault") await page.locator("#fc .fcard").first().waitFor();
+      await page.evaluate(async () => { await document.fonts.ready; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); });
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
       await page.screenshot({ path: path.join(output, `${name}-${viewport.width}-${theme}.png`), fullPage: true, animations: "disabled" });
       await page.evaluate(axe.source);
       const audit = await page.evaluate(async () => window.axe.run({ runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } }));
       results.push({ name, width: viewport.width, theme, overflow, violations: audit.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.map(n => ({ target: n.target, summary: n.failureSummary })) })) });
       console.log(name, viewport.width, theme, "overflow:", overflow, "axe:", audit.violations.map(v => v.id).join(",") || "none");
+      if (audit.violations.length) console.log(JSON.stringify(results.at(-1).violations));
     }
     await context.close();
   }

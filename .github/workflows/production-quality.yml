@@ -15,6 +15,8 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: e2e/package-lock.json
+      - name: Read-only production security and health checks
+        run: node scripts/check-production.mjs
       - run: npm ci
         working-directory: e2e
       - run: npx playwright install --with-deps chromium

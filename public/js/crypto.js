@@ -86,12 +86,44 @@ async function decryptChunkedBlob(key,blob,type,binding){
   }
   return new Blob(out,{type:type||'application/octet-stream'});
 }
+// Consume ciphertext directly from the network. Hold a single record until
+// the next byte (or EOF) tells us whether it is final. Never expose plaintext
+// until every record, including the authenticated final flag, has verified.
+async function decryptChunkedStream(key,body,type,binding){
+  const reader=body.getReader(),record=new Uint8Array(ENC_RECORD_BYTES),out=[];
+  let used=0,index=0,complete=false;
+  const open=async(last)=>{
+    if(used<ENC_RECORD_OVERHEAD)throw new Error('Malformed encrypted file');
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:record.subarray(0,12),additionalData:chunkAad(index,last,binding)},key,record.subarray(12,used));
+    out.push(new Blob([plain]));index++;used=0;
+  };
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      let offset=0;
+      while(offset<value.byteLength){
+        if(used===ENC_RECORD_BYTES)await open(false);
+        const count=Math.min(ENC_RECORD_BYTES-used,value.byteLength-offset);
+        record.set(value.subarray(offset,offset+count),used);used+=count;offset+=count;
+      }
+    }
+    await open(true);
+    complete=true;
+    return new Blob(out,{type:type||'application/octet-stream'});
+  }finally{
+    if(!complete)try{await reader.cancel();}catch{/* preserve authentication error */}
+    reader.releaseLock();
+  }
+}
 // Decrypts a fetched ciphertext response into a plaintext Blob, whichever format
 // the file was stored in (f.encVersion is 2 for chunked files, absent/1 for the rest).
 async function decryptFileResponse(key,res,f,type){
   if(f.encVersion===2||f.encVersion===3){
+    const binding=f.encVersion===3?await metadataBinding(f):undefined;
+    if(res.body&&typeof res.body.getReader==='function')return decryptChunkedStream(key,res.body,type,binding);
     const cipher=res.blob?await res.blob():new Blob([await res.arrayBuffer()]);
-    return decryptChunkedBlob(key,cipher,type,f.encVersion===3?await metadataBinding(f):undefined);
+    return decryptChunkedBlob(key,cipher,type,binding);
   }
   const plain=await decryptBuffer(key,await res.arrayBuffer(),f.encryptionIV);
   return new Blob([plain],{type:type||'application/octet-stream'});

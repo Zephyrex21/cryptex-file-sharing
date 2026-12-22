@@ -45,7 +45,7 @@ describe("animations only move compositor properties", () => {
     /^(vs|fs|lb|preloader|driftGrid|rise|fadeIn|markerIn)/.test(n));
 
   it("finds the keyframes it is supposed to police", () => {
-    for (const n of ["vsBar", "vsFloat", "vsIn", "lbShackle", "fsAssemble", "fsLayer", "preloaderSlide", "preloaderPulse", "driftGrid", "rise"]) {
+    for (const n of ["vsBar", "vsFloat", "vsIn", "lbShackle", "fsAssemble", "fsLayer", "driftGrid", "rise"]) {
       expect(budgeted, `${n} should be covered`).toContain(n);
     }
   });
@@ -87,24 +87,19 @@ describe("no filter effects on animated homepage content", () => {
   });
 });
 
-describe("loading screen", () => {
-  it("honours reduced motion and has a no-JS escape (the loader is lifted by JS)", () => {
-    expect(shared).toMatch(/@media\(prefers-reduced-motion:reduce\)\{[^}]*preloader/);
-    expect(indexHtml).toMatch(/<noscript>\s*<style>\s*\.preloader\{display:none/);
-    expect(appHtml).toMatch(/<noscript>\s*<style>\s*\.preloader\{display:none/);
-  });
-  it("scroll lock is paired with scrollbar-gutter so lifting it can't shift the page", () => {
-    expect(shared).toMatch(/html\{[^}]*scrollbar-gutter:stable/);
-    expect(shared).toMatch(/html\.is-loading\{overflow:hidden\}/);
-  });
-  it("waits for fonts as well as the load event, and can never get stuck", () => {
+describe("non-blocking startup", () => {
+  it("never places a full-screen loading overlay in front of usable content", () => {
+    expect(indexHtml).not.toContain('id="preloader"');
+    expect(appHtml).not.toContain('id="preloader"');
     const js = read("js/shared.js");
-    expect(js).toMatch(/document\.fonts\.load/);
-    expect(js).toMatch(/MAX_MS/);
+    expect(js).not.toMatch(/classList\.add\(['"]is-loading/);
+    expect(js).toMatch(/classList\.add\(['"]is-ready/);
     expect(js).toMatch(/cryptex:ready/);
   });
+  it("does not hide primary content before JavaScript is ready", () => {
+    expect(home).not.toMatch(/not\(\.is-ready\)\s+(?:nav|\.hero-copy)/);
+  });
 });
-
 describe("fonts are self-hosted (no third-party request, no late swap)", () => {
   for (const [name, html] of [["index.html", indexHtml], ["app.html", appHtml]]) {
     it(`${name} makes no Google Fonts request and preloads the local fonts`, () => {

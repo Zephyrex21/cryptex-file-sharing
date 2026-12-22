@@ -43,11 +43,6 @@ function closeMob(){document.getElementById('mobMenu').classList.remove('open');
 // ── Shared helpers ──────────────────────────────────────────────────────────
 const REDUCE_MOTION=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ROOT=document.documentElement;
-function whenReady(fn){
-  if(ROOT.classList.contains('is-ready'))fn();
-  else window.addEventListener('cryptex:ready',fn,{once:true});
-}
-
 // ── Hero headline: decrypt-in ───────────────────────────────────────────────
 // Each character starts as a flickering hex glyph and resolves left → right into
 // the real letter — the page's signature moment. The old version rewrote each
@@ -122,11 +117,13 @@ function decryptHeadline(){
   function restore(){for(const line of lines)line.el.textContent=line.text;}
   requestAnimationFrame(tick);
 }
-whenReady(()=>{
-  // fonts are guaranteed loaded by now (the loader waits for them), so the widths we measure are final
-  if(document.fonts&&document.fonts.status==='loading')document.fonts.ready.then(decryptHeadline);
-  else decryptHeadline();
-});
+// The original decrypt animation remains an optional desktop interaction.
+if(!REDUCE_MOTION&&window.matchMedia('(hover: hover) and (pointer: fine)').matches){
+  document.getElementById('vsScene')?.addEventListener('pointerenter',()=>{
+    if(document.fonts&&document.fonts.status==='loading')document.fonts.ready.then(decryptHeadline);
+    else decryptHeadline();
+  },{once:true});
+}
 
 // ── Scenes: start when first seen, pause whenever they can't be ─────────────
 // The hero/feature visuals loop forever. While they're scrolled away — or the tab

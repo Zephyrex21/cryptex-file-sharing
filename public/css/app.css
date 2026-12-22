@@ -658,3 +658,13 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
 [data-theme="dark"] #linkAddBtn{background:#b91d66}
 
 [data-theme="dark"] .sec-tab.active{color:#14141e}
+
+/* Vault is an interactive workspace: render controls and cards without
+   first-paint choreography, and avoid continuous full-screen compositing. */
+.vault-page .cgrid,.vault-page .uico{animation:none;will-change:auto}
+.vault-page :is(.app-head,.controls,.fcard,.fol-card){animation:none}
+[data-theme="dark"] .sec-tab.active{background:#b0a5ff;color:#101018}
+@media(max-width:760px){
+  .vault-page .cglow{display:none}
+  .vault-page nav{backdrop-filter:none;background:var(--surf2)}
+}

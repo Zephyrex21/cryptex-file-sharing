@@ -1,52 +1,6 @@
-// ═══════════════════════════════════════════════════════════════════════
-// shared.js — preloader + navbar scroll state + theme toggle. Loaded by
-// BOTH pages. Requires a <nav> element and a #themeBtn button in the HTML;
-// #preloader is optional (silently no-ops if absent).
-// ═══════════════════════════════════════════════════════════════════════
-// ── Preloader ────────────────────────────────────────────────────────────
-// Dismisses only when the page is genuinely ready to be looked at: the load
-// event has fired AND the web fonts are in (so the text the visitor sees the
-// moment the loader lifts is already in its final typeface — no late swap that
-// re-flows the hero). Then it adds html.is-ready, which is what starts the
-// homepage's entrance choreography; that way the intro plays WHILE the loader
-// fades, instead of finishing unseen behind it. The short MAX_MS prevents the decorative loader from delaying access to content.
-(function(){
-  const root=document.documentElement;
-  const pre=document.getElementById('preloader');
-  let finished=false;
-  function finish(){
-    if(finished)return;finished=true;
-    root.classList.add('is-ready');
-    root.classList.remove('is-loading');
-    window.dispatchEvent(new Event('cryptex:ready'));
-    if(!pre)return;
-    pre.classList.add('hidden');
-    let removed=false;
-    const remove=()=>{if(removed)return;removed=true;pre.remove();};
-    pre.addEventListener('transitionend',e=>{if(e.target===pre&&e.propertyName==='opacity')remove();});
-    setTimeout(remove,1100); // transitionend never fires if the tab is hidden — don't leak the node
-  }
-  if(!pre){root.classList.add('is-ready');return;}
-  const MIN_MS=0,MAX_MS=850,FONT_WAIT_MS=450,shownAt=performance.now();
-  root.classList.add('is-loading');
-  const loaded=new Promise(res=>{
-    if(document.readyState==='complete')res();else window.addEventListener('load',res,{once:true});
-  });
-  // Ask for the families explicitly: document.fonts.ready alone can resolve
-  // before a font has even started loading.
-  const fonts=(document.fonts&&document.fonts.load)
-    ?Promise.race([
-        Promise.all([document.fonts.load('1em Inter'),document.fonts.load('1em "JetBrains Mono"')]).catch(()=>{}),
-        new Promise(res=>setTimeout(res,FONT_WAIT_MS))
-      ])
-    :Promise.resolve();
-  Promise.all([loaded,fonts]).then(()=>{
-    const wait=Math.max(0,MIN_MS-(performance.now()-shownAt));
-    // two frames: let the final-font layout actually paint before the loader lifts
-    setTimeout(()=>requestAnimationFrame(()=>requestAnimationFrame(finish)),wait);
-  });
-  setTimeout(finish,MAX_MS);
-})();
+// Shared UI: render immediately; fonts and API data load independently.
+document.documentElement.classList.add('is-ready');
+window.dispatchEvent(new Event('cryptex:ready'));
 // ── Navbar scroll state ─────────────────────────────────────────────────────
 (function(){
   const navEl=document.querySelector('nav');
