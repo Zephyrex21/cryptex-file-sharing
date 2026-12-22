@@ -91,3 +91,10 @@ to reconcile only the corresponding object; avoid blanket bucket or folder delet
 ## Vault source workflow (3.2)
 
 Edit the `public/js/vault-*.js` modules rather than the generated `app.js`. Run `npm run build:vault` after a change; lint rejects a stale bundle. The module order is declared in `scripts/build-vault.mjs`. The shipped browser still fetches one Vault bundle, with CI budgets and a synthetic 1,000-item browser regression. Reported timing is diagnostic, not a production Lighthouse score.
+
+### Quality verification (3.3)
+
+- `npm test` includes a synthetic 49 MiB authenticated-encryption round trip, verifies each source read is at most 1 MiB, compares SHA-256 digests, and checks that a corrupted final record is rejected. RSS snapshots are diagnostic, not a browser memory ceiling: ciphertext and plaintext Blobs still consume memory.
+- Run `cd e2e && npm ci && npx playwright install chromium firefox webkit`, then `node quality.mjs` with `BROWSER_ENGINE=chromium|firefox|webkit` (one engine per run). The audit creates screenshots and axe WCAG 2.0/2.1 A/AA reports for home, Vault (synthetic items), and locked moderation, at 390 and 1440 px in both themes. Serious/critical findings, page errors, or horizontal overflow fail CI. Review moderate findings and screenshots manually; automated checks are not an accessibility certification.
+- The production repository's **Production quality (read-only)** Actions workflow measures the live homepage and Vault with Lighthouse weekly or on manual dispatch. Reports are downloadable as workflow artifacts. Compare like-for-like mobile runs; cold starts, network and runner load affect scores. The audit does not upload or delete files.
+- File creation remains in `fileUpload.js`; queries, links, file management, streaming delivery and ZIP implementation have separate controllers. Existing controller exports remain compatible with routes and tests.

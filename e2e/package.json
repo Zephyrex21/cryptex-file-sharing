@@ -8,7 +8,9 @@
     "test:browser": "node browser.mjs"
   },
   "devDependencies": {
+    "axe-core": "4.14.1",
     "jsdom": "^30.1.2",
+    "lighthouse": "13.9.1",
     "playwright": "^1.55.0"
   }
 }

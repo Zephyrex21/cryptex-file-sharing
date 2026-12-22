@@ -65,7 +65,7 @@
 .js .fs-scene:not(.is-playing) *,.js .fs-scene:not(.is-playing) *::before,.js .fs-scene:not(.is-playing) *::after{animation-play-state:paused!important}
 /* Entrance: items stay hidden until the scene is first revealed (JS only — without JS everything simply shows) */
 .js .vs-scene:not(.is-visible) .vs-item,.js .fs-scene:not(.is-visible) .fs-item{opacity:0}
-.js .vs-scene.is-visible .vs-item{animation:vsIn 1.1s var(--ease-out) both;animation-delay:calc(var(--n,0)*.13s + .12s)}
+.js .vs-scene.is-visible .vs-item{animation:vsIn .42s var(--ease-out) both;animation-delay:calc(var(--n,0)*.035s)}
 .js .fs-scene.is-visible .fs-item{animation:vsIn 1.1s var(--ease-out) both;animation-delay:calc(var(--n,0)*.14s + .5s)}
 @keyframes vsIn{from{opacity:0;transform:translate3d(0,2.2em,0) scale(.965)}to{opacity:1;transform:none}}
 
@@ -542,12 +542,12 @@
    running (.js) and motion is allowed, so nothing can be stranded invisible. */
 @media(prefers-reduced-motion:no-preference){
   .js:not(.is-ready) .hero-copy>*{opacity:0}
-  .js.is-ready .hero-copy>*{animation:rise 1s var(--ease-out) both;animation-delay:calc(var(--i,0)*90ms + 140ms)}
+  .js.is-ready .hero-copy>*{animation:rise .35s var(--ease-out) both;animation-delay:calc(var(--i,0)*35ms)}
   .hero-copy>:nth-child(1){--i:0}.hero-copy>:nth-child(2){--i:1}.hero-copy>:nth-child(3){--i:2}.hero-copy>:nth-child(4){--i:3}.hero-copy>:nth-child(5){--i:4}
   .js:not(.is-ready) nav{opacity:0}
-  .js.is-ready nav{animation:fadeIn .9s var(--ease-out) both}
+  .js.is-ready nav{animation:fadeIn .25s var(--ease-out) both}
   .js:not(.is-ready) .aes-highlight::after{transform:scaleX(0)}
-  .js.is-ready .aes-highlight::after{animation:markerIn .9s var(--ease-out) 1.05s both}
+  .js.is-ready .aes-highlight::after{animation:markerIn .35s var(--ease-out) .25s both}
 }
 @keyframes rise{from{opacity:0;transform:translate3d(0,1.5rem,0)}to{opacity:1;transform:none}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}

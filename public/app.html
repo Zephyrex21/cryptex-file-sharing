@@ -41,9 +41,9 @@
     <button class="icobtn" id="mySharesBtn" title="My Shares — tokens of the files you made private on this browser" data-cv-click="openMyShares()">
       <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.78 7.78 5.5 5.5 0 017.78-7.78zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
     </button>
-    <button class="cmdk-btn" type="button" data-cmdk-open aria-label="Open command menu" title="Command menu">
+    <button class="cmdk-btn" type="button" data-cmdk-open aria-label="Search Ctrl K" title="Command menu">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-      <span class="cmdk-btn-lbl">Search</span><kbd class="cmdk-kbd"><span class="cmdk-mod">Ctrl</span> K</kbd>
+      <span class="cmdk-btn-lbl">Search</span> <kbd class="cmdk-kbd"><span class="cmdk-mod">Ctrl</span> K</kbd>
     </button>
     <button class="icobtn" id="themeBtn" aria-label="Toggle color theme">
       <svg class="sun" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -197,14 +197,14 @@
   <div class="atf-box">
     <div class="atf-head">
       <span class="atf-title">Add to Folder</span>
-      <button class="atf-close" data-cv-click="closeAtf()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <button class="atf-close" data-cv-click="closeAtf()" aria-label="Close add to folder"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="atf-body" id="atfBody"></div>
   </div>
 </div>
 <div class="modal-bg" id="tokenModal">
   <div class="tmodal-box">
-    <button class="tmodal-close" data-cv-click="closeTokenModal()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    <button class="tmodal-close" data-cv-click="closeTokenModal()" aria-label="Close share dialog"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     <div class="tmodal-hero" id="tmodalHero"></div>
     <div class="tmodal-titlebar" id="tmodalHead"></div>
     <div class="tmodal-scroll" id="tmodalBody"></div>
@@ -215,7 +215,7 @@
   <div class="atf-box ms-box">
     <div class="atf-head">
       <span class="atf-title">My Shares</span>
-      <button class="atf-close" data-cv-click="closeMyShares()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+      <button class="atf-close" data-cv-click="closeMyShares()" aria-label="Close my shares"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     </div>
     <div class="ms-note">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
@@ -310,7 +310,7 @@
   <div class="lb-inner" id="lbInner">
     <img id="lbImg" src="" alt="" style="display:none"/>
     <video id="lbVid" controls style="display:none"></video>
-    <button class="lb-close" data-cv-click="closeLB()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    <button class="lb-close" data-cv-click="closeLB()" aria-label="Close preview"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
     <div class="lb-info" id="lbInfo"></div>
   </div>
 </div>

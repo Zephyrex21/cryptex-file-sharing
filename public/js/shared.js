@@ -9,12 +9,10 @@
 // moment the loader lifts is already in its final typeface — no late swap that
 // re-flows the hero). Then it adds html.is-ready, which is what starts the
 // homepage's entrance choreography; that way the intro plays WHILE the loader
-// fades, instead of finishing unseen behind it. MIN_MS stops a flash-then-vanish
-// on fast connections; MAX_MS guarantees it can never get stuck open.
+// fades, instead of finishing unseen behind it. The short MAX_MS prevents the decorative loader from delaying access to content.
 (function(){
   const root=document.documentElement;
   const pre=document.getElementById('preloader');
-  const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let finished=false;
   function finish(){
     if(finished)return;finished=true;
@@ -29,7 +27,7 @@
     setTimeout(remove,1100); // transitionend never fires if the tab is hidden — don't leak the node
   }
   if(!pre){root.classList.add('is-ready');return;}
-  const MIN_MS=reduce?0:500,MAX_MS=3000,FONT_WAIT_MS=1800,shownAt=performance.now();
+  const MIN_MS=0,MAX_MS=850,FONT_WAIT_MS=450,shownAt=performance.now();
   root.classList.add('is-loading');
   const loaded=new Promise(res=>{
     if(document.readyState==='complete')res();else window.addEventListener('load',res,{once:true});
@@ -77,6 +75,7 @@ document.getElementById('themeBtn').onclick=()=>{
 (function(){
   const IS_MAC=/Mac|iPhone|iPad|iPod/i.test(navigator.platform||navigator.userAgent||'');
   document.querySelectorAll('.cmdk-mod').forEach(el=>{el.textContent=IS_MAC?'⌘':'Ctrl';});
+  document.querySelectorAll('[data-cmdk-open]').forEach(el=>{if(el.classList.contains('cmdk-btn'))el.setAttribute('aria-label', IS_MAC?'Search ⌘ K':'Search Ctrl K');});
 
   const svg=(p)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
   const ICONS={

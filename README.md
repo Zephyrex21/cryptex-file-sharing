@@ -188,3 +188,7 @@ Shared MongoDB quota admission, pre-upload recovery journals, authenticated stor
 ### 3.2 Vault experience
 
 The Vault is authored as seven feature modules, with a reproducible single-file browser bundle (`npm run build:vault`). CI checks bundle freshness and compressed asset budgets. Gallery rendering is batched; date parsing and ownership lookups are reduced, sorting and filtering are keyboard-accessible, and the mobile toolbar and list layout are responsive.
+
+### Quality and accessibility
+
+CI includes cross-browser smoke and responsive axe accessibility checks (Chromium, Firefox and WebKit), screenshot artifacts, and a near-limit encrypted-file stress test. The production repository also has a read-only Lighthouse workflow. See [Operations](docs/OPERATIONS.md) for commands, interpretation and limits.

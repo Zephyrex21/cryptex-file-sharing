@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox, webkit]
+        browser: [chromium, firefox, webkit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -127,6 +127,16 @@ jobs:
         working-directory: e2e
         env:
           BROWSER_ENGINE: ${{ matrix.browser }}
+      - run: node quality.mjs
+        working-directory: e2e
+        env:
+          BROWSER_ENGINE: ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-${{ matrix.browser }}
+          path: e2e/quality-results/
+          retention-days: 7
 
   # Known-vulnerable PRODUCTION dependencies fail the build (high/critical only,
   # so a freshly published low/moderate advisory doesn't block unrelated work —

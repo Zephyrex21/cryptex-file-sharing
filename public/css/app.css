@@ -653,3 +653,8 @@ button:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
   .controls,.fcard,.app-head{animation:none!important}
   .fcard,.btn-rf,.sbtn,.vtab,.tab{transition:none!important}
 }
+
+/* Solid actions keep white text legible in both palettes. */
+[data-theme="dark"] #linkAddBtn{background:#b91d66}
+
+[data-theme="dark"] .sec-tab.active{color:#14141e}

@@ -1,0 +1,37 @@
+name: Production quality (read-only)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+jobs:
+  lighthouse:
+    if: github.repository == 'spidy21/cryptex-file-sharing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - name: Audit live homepage and Vault
+        working-directory: e2e
+        run: |
+          export CHROME_PATH="$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath())')"
+          mkdir -p quality-results/production
+          for route in home vault; do
+            url=https://cryptex-file-sharing-9243.onrender.com/
+            if [ "$route" = vault ]; then url="${url}app"; fi
+            npx --no-install lighthouse "$url" --only-categories=performance,accessibility,best-practices,seo --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output=html --output-path="./quality-results/production/$route"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-lighthouse
+          path: e2e/quality-results/production/
+          retention-days: 30

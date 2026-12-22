@@ -46,16 +46,16 @@
     <button class="nav-link" id="nl-about" data-cv-click="navTo('about')">About</button>
   </div>
   <div class="nav-right">
-    <button class="cmdk-btn" type="button" data-cmdk-open aria-label="Open command menu" title="Command menu">
+    <button class="cmdk-btn" type="button" data-cmdk-open aria-label="Search Ctrl K" title="Command menu">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-      <span class="cmdk-btn-lbl">Search</span><kbd class="cmdk-kbd"><span class="cmdk-mod">Ctrl</span> K</kbd>
+      <span class="cmdk-btn-lbl">Search</span> <kbd class="cmdk-kbd"><span class="cmdk-mod">Ctrl</span> K</kbd>
     </button>
     <a class="btn-pick" id="navCta" href="/app" style="padding:8px 20px;font-size:13px">Open Vault</a>
-    <button class="icobtn" id="themeBtn">
+    <button class="icobtn" id="themeBtn" aria-label="Toggle color theme">
       <svg class="sun" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
       <svg class="moon" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
     </button>
-    <button class="hamburger" id="hamBtn"><span></span><span></span><span></span></button>
+    <button class="hamburger" id="hamBtn" aria-label="Toggle navigation menu"><span></span><span></span><span></span></button>
   </div>
 </nav>
 <div class="mob-menu" id="mobMenu">
@@ -66,6 +66,7 @@
   <a class="nav-link" href="/app"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg> Open Vault</a>
 </div>
 
+<main id="home-main">
 <!-- HOME -->
 <section id="home">
 <div style="max-width:1100px;margin:0 auto;padding:64px 20px 90px">
@@ -289,6 +290,7 @@
   </div>
 </div>
 </section>
+</main>
 <footer>
   <div class="foot-inner">
     <a class="foot-logo" href="/">

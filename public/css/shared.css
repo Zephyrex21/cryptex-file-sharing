@@ -22,17 +22,17 @@
 :root{
   --bg:#F4F4FB;--bg2:#E8E8F3;--surf:rgba(255,255,255,0.9);--surf2:#fff;--surfh:#F0F0FA;
   --b1:rgba(0,0,0,0.07);--b2:rgba(0,0,0,0.13);
-  --t1:#14141E;--t2:#4A4A5C;--t3:#9494A8;
+  --t1:#14141E;--t2:#4A4A5C;--t3:#67677D;
   --acc:#5B49F2;--acc2:#9A5BF5;--accg:rgba(91,73,242,0.24);--accs:rgba(91,73,242,0.09);
-  --red:#E84040;--reds:rgba(232,64,64,0.1);
-  --grn:#22C55E;--grns:rgba(34,197,94,0.1);
-  --ylw:#E8A020;--ylws:rgba(232,160,32,0.1);
-  --blu:#3B7DF2;--blus:rgba(59,125,242,0.1);
-  --cyn:#0EA5D4;--cyns:rgba(14,165,212,0.1);
-  --tel:#0D9488;--tels:rgba(13,148,136,0.1);
-  --org:#E8642D;--orgs:rgba(232,100,45,0.1);
-  --pnk:#E8368A;--pnks:rgba(232,54,138,0.1);
-  --cod:#65A30D;--cods:rgba(101,163,13,0.1);
+  --red:#B52B36;--reds:rgba(232,64,64,0.1);
+  --grn:#17733C;--grns:rgba(34,197,94,0.1);
+  --ylw:#88580A;--ylws:rgba(232,160,32,0.1);
+  --blu:#2457B3;--blus:rgba(59,125,242,0.1);
+  --cyn:#08718C;--cyns:rgba(14,165,212,0.1);
+  --tel:#08766C;--tels:rgba(13,148,136,0.1);
+  --org:#A63E17;--orgs:rgba(232,100,45,0.1);
+  --pnk:#B91D66;--pnks:rgba(232,54,138,0.1);
+  --cod:#4C6E12;--cods:rgba(101,163,13,0.1);
   --sh1:0 1px 3px rgba(0,0,0,0.06),0 1px 2px rgba(0,0,0,0.03);
   --sh2:0 8px 28px rgba(0,0,0,0.08),0 2px 8px rgba(0,0,0,0.04);
   --sh3:0 24px 64px rgba(0,0,0,0.12),0 8px 24px rgba(0,0,0,0.06);
@@ -46,7 +46,7 @@
 [data-theme="dark"]{
   --bg:#07070C;--bg2:#101018;--surf:rgba(19,19,28,0.92);--surf2:#13131C;--surfh:#1C1C28;
   --b1:rgba(255,255,255,0.06);--b2:rgba(255,255,255,0.1);
-  --t1:#F3F3FA;--t2:#9494AE;--t3:#5A5A74;
+  --t1:#F3F3FA;--t2:#9494AE;--t3:#9999B0;
   --acc:#8B7DFF;--acc2:#B78BFF;--accg:rgba(139,125,255,0.3);--accs:rgba(139,125,255,0.13);
   --acc-rgb:139,125,255;--acc2-rgb:183,139,255;
   --red:#F06060;--reds:rgba(240,96,96,0.12);
@@ -78,7 +78,7 @@ body{font-family:var(--font);background:var(--bg);color:var(--t1);min-height:100
    main thread was busiest). The scroll lock is html.is-loading, paired with
    scrollbar-gutter:stable above, so lifting it no longer shifts the page by a
    scrollbar width. Dismissal logic lives in shared.js. */
-.preloader{position:fixed;inset:0;z-index:99999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;transition:opacity .6s var(--ease-out);will-change:opacity}
+.preloader{position:fixed;inset:0;z-index:99999;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;transition:opacity .25s var(--ease-out);will-change:opacity}
 .preloader.hidden{opacity:0;pointer-events:none}
 .preloader-mark{transition:transform .6s var(--ease-out),opacity .45s var(--ease)}
 .preloader.hidden .preloader-mark{transform:scale(1.22);opacity:0}
