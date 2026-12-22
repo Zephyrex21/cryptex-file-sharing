@@ -318,7 +318,7 @@ ok(/exceeds 50MB/.test(toastText(S)), "refusal says so");
 // ───────────────────────── S22: truncated gallery is announced ─────────────────────────
 section("S22 When the server caps the gallery response, the UI says so");
 reset(); S = await boot();
-await S.ev(`(async()=>{ const real=fetch; fetch=async(u,o)=>String(u).endsWith('/api/files')?{ok:true,json:async()=>({files:[],truncated:true})}:real(u,o); await loadFiles(); })()`);
+await S.ev(`(async()=>{ const real=fetch; fetch=async(u,o)=>String(u).includes('/api/files?cursor=start&limit=100')?{ok:true,json:async()=>({files:[],truncated:true})}:real(u,o); await loadFiles(); })()`);
 await S.tick(10);
 ok(/Showing the newest/.test(toastText(S)), "toast: Showing the newest N files");
 
