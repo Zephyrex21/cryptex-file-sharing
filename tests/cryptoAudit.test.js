@@ -147,7 +147,7 @@ describe("links keep their key", () => {
     expect(home).toMatch(/window\.location\.replace\('\/app'\+window\.location\.search\+window\.location\.hash\)/);
   });
   it("the key is read from the fragment and scrubbed from the address bar once it has been used", () => {
-    const uiJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
+    const uiJs = fs.readFileSync(path.join(root,"public/js/app.js"),"utf8");
     expect(uiJs).toMatch(/new URLSearchParams\(window\.location\.hash\.slice\(1\)\)\.get\('key'\)/);
     expect(uiJs).toMatch(/function scrubKeyFromUrl\(\)\{[^}]*history\.replaceState/);
   });

@@ -80,7 +80,7 @@ describe("share tokens", () => {
     expect(generateToken()).toHaveLength(10);
   });
   it("the typed-token detector accepts old (6), current (10) and original (16) lengths — and nothing in between", () => {
-    const appJs = fs.readFileSync(path.join(root, "public/js/app.js"), "utf8");
+    const appJs = fs.readFileSync(path.join(root,"public/js/app.js"),"utf8");
     const re = /\/\^\(\?:\[a-z0-9\]\{6\}\|\[a-z0-9\]\{10\}\|\[a-z0-9\]\{16\}\)\$\/i/;
     expect(appJs).toMatch(re);
     const rx = /^(?:[a-z0-9]{6}|[a-z0-9]{10}|[a-z0-9]{16})$/i;
@@ -121,7 +121,7 @@ describe("Content-Security-Policy", () => {
     }
   });
   it("GUARD: the app's own scripts never use eval / new Function / dynamic script injection / cross-origin fetch", () => {
-    for (const f of ["app.js", "crypto.js", "actions.js", "home.js", "shared.js", "theme-init.js"]) {
+    for (const f of fs.readdirSync(path.join(root,"public/js")).filter(f=>f.endsWith(".js"))) {
       const js = fs.readFileSync(path.join(root, "public/js", f), "utf8");
       expect(js, f).not.toMatch(/\beval\s*\(|new Function\s*\(|createElement\(['"]script['"]\)|document\.write\(/);
       expect(js, f).not.toMatch(/fetch\(\s*['"`]https?:/);

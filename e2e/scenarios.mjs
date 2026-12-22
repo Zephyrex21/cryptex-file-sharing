@@ -332,7 +332,7 @@ const typeQ = (q) => S.ev(`(()=>{const i=document.querySelector('.cmdk-input');i
 const lbls = () => S.$$(".cmdk-item .cmdk-lbl").map((e) => e.textContent);
 const groups = () => S.$$(".cmdk-group").map((e) => e.textContent);
 const isOpen = () => !!S.$(".cmdk.open");
-const src23 = fs.readFileSync(path.join(PROJECT, "public/js/app.js"), "utf8");
+const src23 = fs.readFileSync(path.join(PROJECT,"public/js/app.js"),"utf8");
 ok(!S.$("#shortcutsModal") && !/toggleShortcuts|closeShortcuts|shortcutsModal/.test(src23), "the old keyboard-shortcuts modal and its handlers are gone");
 ok(!!S.$("[data-cmdk-open]"), "the nav has a Search / Ctrl K button");
 ok(!isOpen(), "palette is closed (and not even built) until used");
@@ -560,7 +560,7 @@ ok(S.errors.length === 0, "no uncaught JS errors", S.errors.join(" // "));
 section("S13 Static check: every inline onclick/onkeydown target is a real function");
 reset(); mkFile(); mkFolder(); S = await boot();
 const html = S.w.document.documentElement.outerHTML;
-const src = fs.readFileSync(path.join(PROJECT, "public/js/app.js"), "utf8");
+const src = fs.readFileSync(path.join(PROJECT,"public/js/app.js"),"utf8");
 const names = new Set();
 for (const m of (html + src).matchAll(/data-cv-(?:click|change|input|keydown|keyup|submit)=\\?"(?:[^"\\]|\\.)*?"/g))
   for (const f of m[0].matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) names.add(f[1]);

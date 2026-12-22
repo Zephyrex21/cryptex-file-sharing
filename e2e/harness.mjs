@@ -187,6 +187,7 @@ async function route(method, urlStr, init = {}) {
 export async function boot() {
   const pub = path.join(PROJECT, "public");
   let html = fs.readFileSync(path.join(pub, "app.html"), "utf8");
+  const scriptPaths=[...html.matchAll(/<script src="([^"]+)"[^>]*><\/script>/g)].map(m=>m[1].slice(1)).filter(f=>f!=="js/theme-init.js");
   html = html.replace(/<script src="[^"]+"><\/script>/g, ""); // we inject these ourselves below
   const dom = new JSDOM(html, { url: "http://localhost:3000/app", runScripts: "dangerously", pretendToBeVisual: true });
   const w = dom.window;
@@ -208,7 +209,7 @@ export async function boot() {
   Object.defineProperty(w, "crypto", { value: require("crypto").webcrypto, configurable: true });
   w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
 
-  for (const f of ["js/vendor/qrcode.js", "js/shared.js", "js/crypto.js", "js/app.js", "js/actions.js"]) {
+  for (const f of scriptPaths) {
     const s = w.document.createElement("script");
     s.textContent = fs.readFileSync(path.join(pub, f), "utf8");
     w.document.body.appendChild(s);

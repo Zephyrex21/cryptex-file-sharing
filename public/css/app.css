@@ -620,3 +620,36 @@
 .encryption-required .enc-toggle-lbl{color:var(--acc);font-weight:600}
 @media(max-width:600px){.uzone{padding:22px 16px}}
 [data-cv-click][hidden]{display:none!important}
+
+/* Workspace layout: predictable controls, readable rows and low-cost rendering. */
+.vault-main{max-width:1240px;margin:0 auto;padding:32px 20px 80px}
+.hero-search{max-width:560px}
+#sInput{padding-right:44px}
+#sInput::-webkit-search-cancel-button{display:none}
+#clearSearch{position:absolute;right:6px;top:5px;bottom:5px;width:34px;border:0;border-radius:50%;font:22px/1 var(--font);color:var(--t2);background:transparent;cursor:pointer}
+#clearSearch:hover{background:var(--bg2)}
+#clearSearch[hidden]{display:none}
+button.sopt{width:100%;border:0;background:transparent;font-family:inherit;text-align:left}
+button.sopt.active{background:var(--accs)}
+.controls{margin-top:8px;padding:10px 12px;border:1px solid var(--b1);border-radius:20px;background:var(--surf);gap:9px}
+.controls .reslbl{white-space:nowrap;font-variant-numeric:tabular-nums}
+.fcard{content-visibility:auto;contain-intrinsic-size:auto 250px}
+.list .fcard{contain-intrinsic-size:auto 76px}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+@media(max-width:680px){
+  .vault-main{padding:24px 12px 90px}
+  .controls{padding:10px;gap:8px}
+  .controls .tabs{flex-basis:100%;width:100%;border-radius:13px}
+  .tab{padding:9px 13px}
+  .controls .reslbl{order:8;flex-basis:100%;min-height:17px}
+  .btn-rf,.sbtn{min-height:40px;padding:8px 11px}
+  .vtab{min-width:36px;min-height:36px}
+  .lrow{gap:9px;flex-wrap:wrap;padding:12px}
+  .linfo{min-width:100px}
+  .lacts{flex-basis:100%;justify-content:flex-end;flex-wrap:wrap}
+  .lacts button{min-width:36px;min-height:36px}
+}
+@media(prefers-reduced-motion:reduce){
+  .controls,.fcard,.app-head{animation:none!important}
+  .fcard,.btn-rf,.sbtn,.vtab,.tab{transition:none!important}
+}

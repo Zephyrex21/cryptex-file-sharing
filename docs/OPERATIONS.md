@@ -87,3 +87,7 @@ to reconcile only the corresponding object; avoid blanket bucket or folder delet
 - Run the real MongoDB integration script against a dedicated loopback replica set: `MONGO_TEST_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' node scripts/check-mongo-quota.mjs`. This creates and deletes a randomly named isolated test database. CI runs it automatically. Firefox and WebKit smoke tests supplement the existing Chromium test.
 - Run `npm run test:storage` with a dedicated test bucket and service credentials to verify anonymous denial, signed reads, and removal. Never use the production bucket.
 - Configure Render's health check to `/readyz` and an external uptime monitor to `/healthz`. No outside monitoring vendor is provisioned automatically.
+
+## Vault source workflow (3.2)
+
+Edit the `public/js/vault-*.js` modules rather than the generated `app.js`. Run `npm run build:vault` after a change; lint rejects a stale bundle. The module order is declared in `scripts/build-vault.mjs`. The shipped browser still fetches one Vault bundle, with CI budgets and a synthetic 1,000-item browser regression. Reported timing is diagnostic, not a production Lighthouse score.

@@ -184,3 +184,7 @@ New browser uploads bind encrypted metadata to ciphertext (v3), while retaining 
 ### 3.1 operational reliability
 
 Shared MongoDB quota admission, pre-upload recovery journals, authenticated storage health diagnostics, bounded storage requests and expanded integration/browser CI. See [operations](docs/OPERATIONS.md) for deployment requirements and the isolated storage test.
+
+### 3.2 Vault experience
+
+The Vault is authored as seven feature modules, with a reproducible single-file browser bundle (`npm run build:vault`). CI checks bundle freshness and compressed asset budgets. Gallery rendering is batched; date parsing and ownership lookups are reduced, sorting and filtering are keyboard-accessible, and the mobile toolbar and list layout are responsive.

@@ -109,6 +109,27 @@ try {
   assert.equal(adminDeleted.size,2);
   await page.getByRole("button",{name:"Lock",exact:true}).click();
   assert.equal(await page.locator("#workspace").isVisible(),false);
+  // Large-gallery regression: no user data, no third-party resources.
+  const bulk=Array.from({length:1000},(_,i)=>({_id:(i+100).toString(16).padStart(24,"0"),
+    originalName:`Sample ${i}.txt`,fileType:"text/plain",fileSize:i+10,visibility:"public",
+    createdAt:new Date(1700000000000+i*1000).toISOString()}));
+  await page.route("**/api/files",route=>route.fulfill({json:{files:bulk}}));
+  await page.setViewportSize({width:390,height:844});
+  const started=Date.now();
+  await page.goto(base+"/app");
+  await page.waitForFunction(()=>document.querySelectorAll("#fc .fcard").length===60);
+  const firstPaintMs=Date.now()-started;
+  await page.locator("#showMoreWrap button").click();
+  assert.equal(await page.locator("#fc .fcard").count(),120);
+  await page.locator("#sInput").fill("Sample 999");
+  await page.waitForFunction(()=>document.querySelectorAll("#fc .fcard").length===1);
+  await page.locator("#clearSearch").click();
+  await page.waitForFunction(()=>document.querySelectorAll("#fc .fcard").length===60);
+  await page.locator("#sortBtn").click();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator("#sortBtn").getAttribute("aria-expanded"),"false");
+  console.log(JSON.stringify({galleryItems:1000,initialCards:60,localNavigationAndFirstBatchMs:firstPaintMs}));
   assert.deepEqual(errors,[]);
   console.log("Real Chromium: navigation, CSP, modal actions, mandatory E2EE, ciphertext request, multi-file link acknowledgement and moderation console passed.");
 } finally {
