@@ -18,7 +18,8 @@ w.fetch=async (url,options)=>{
   assert.equal(options.credentials,"omit");
   const parsed=new URL(url,w.location.href);
   let data;
-  if(parsed.pathname.endsWith("/stats")) data={total:rows.length-deleted.size,encrypted:1,links:0,public:1,bytes:72,capBytes:100};
+  if(parsed.pathname.endsWith("/health")) data={bucketPrivacy:"private",signedReads:true,pendingCleanup:2,dueCleanup:1,quotaMode:"shared",checkedAt:new Date().toISOString()};
+  else if(parsed.pathname.endsWith("/stats")) data={total:rows.length-deleted.size,encrypted:1,links:0,public:1,bytes:72,capBytes:100};
   else if(options.method==="DELETE"){
     const id=parsed.pathname.split("/").at(-1);
     assert.equal(JSON.parse(options.body).confirmId,id);deleted.add(id);
@@ -33,6 +34,8 @@ try {
   w.eval(script); $("key").value=key; $("unlock").dispatchEvent(new w.Event("submit",{cancelable:true}));
   await wait(()=>$("total").textContent==="2"&&!$("refresh").disabled);
   assert.equal($("workspace").hidden,false);assert.equal($("key").value,"");
+  $("check-health").click();await wait(()=>$("health-fields").textContent.includes("Shared MongoDB"));
+  assert($("health-fields").textContent.includes("Private"));
   assert(!JSON.stringify([w.localStorage,w.sessionStorage]).includes(key));
   assert.equal($("items").querySelector("strong").textContent,"<script>public</script>");
   assert.equal($("items").querySelector("script"),null);
@@ -48,6 +51,6 @@ try {
   assert.equal($("items").children.length,0);
   assert.match($("status").textContent,/2 deleted.*1 require storage cleanup/);
   assert.match($("activity-list").textContent,/Cleanup required/);
-  $("lock").click();assert($("workspace").hidden);assert.equal($("total").textContent,"—");assert.equal($("activity-list").textContent,"No actions yet.");
+  $("lock").click();assert($("workspace").hidden);assert.equal($("total").textContent,"—");assert.equal($("activity-list").textContent,"No actions yet.");assert(! $("health-fields").textContent.includes("Shared MongoDB"));
   console.log("Moderation DOM: authentication, privacy, details, filters, reset, selection, cancellation, bulk delete, cleanup warning and lock passed.");
 } finally { w.close(); }

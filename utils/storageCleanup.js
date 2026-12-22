@@ -7,9 +7,9 @@ const RETRY_MS = 60_000;
 
 // Persist the job in the same Mongo transaction as metadata deletion.
 // No credentials, filenames, or user identity are stored.
-export async function enqueueStorageCleanup(bucket, path, session) {
+export async function enqueueStorageCleanup(bucket, path, session, bytes = 0) {
   const { insertedId } = await jobs().insertOne({
-    bucket, path, createdAt: new Date(), nextAttempt: new Date(Date.now() + RETRY_MS), attempts: 0,
+    bucket, path, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0, createdAt: new Date(), nextAttempt: new Date(Date.now() + RETRY_MS), attempts: 0,
   }, session ? { session } : {});
   return insertedId;
 }

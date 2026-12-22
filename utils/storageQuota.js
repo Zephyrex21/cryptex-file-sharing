@@ -1,3 +1,5 @@
+import { quotaMode, reserveSharedStorage } from "./sharedQuota.js";
+
 // Single-instance quota: committed bytes + live reservations. Reservations
 // survive cache refresh and are released exactly once after commit or failure.
 const WINDOW_MS = 30_000;
@@ -39,6 +41,8 @@ const checkStorageRoom = async (incomingBytes, FileModel, now) => {
   } };
 };
 export function hasStorageRoom(incomingBytes, FileModel, now = Date.now()) {
+  if (quotaMode() === "shared") return reserveSharedStorage(incomingBytes, FileModel, Number(process.env.MAX_TOTAL_STORAGE_MB || 800) * 1048576, now);
+  if (quotaMode() !== "local") return Promise.resolve({ ok: false, release: noRelease });
   const admission = admissions.then(() => checkStorageRoom(incomingBytes, FileModel, now));
   admissions = admission.catch(() => {});
   return admission;

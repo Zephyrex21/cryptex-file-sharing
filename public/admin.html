@@ -32,7 +32,7 @@
   </section>
   <p id="status" class="status" role="status" aria-live="polite"></p>
   <section id="workspace" hidden>
-    <nav class="subnav" aria-label="Control center navigation"><a href="#overview">Overview</a><a href="#inventory">Inventory</a><a href="#activity">Session activity</a><a href="/app" target="_blank" rel="noopener noreferrer">Open Vault ↗</a></nav>
+    <nav class="subnav" aria-label="Control center navigation"><a href="#overview">Overview</a><a href="#inventory">Inventory</a><a href="#health">System health</a><a href="#activity">Session activity</a><a href="/app" target="_blank" rel="noopener noreferrer">Open Vault ↗</a></nav>
     <section id="overview">
       <div class="section-head"><div><span class="kicker">Operator workspace</span><h1>Overview</h1><p>Manage all uploads and bookmarks on your instance.</p></div><button id="refresh">Refresh data</button></div>
       <div class="stats">
@@ -41,6 +41,10 @@
         <article class="metric"><span>Bookmarks</span><strong id="links">—</strong><small>Shared web links</small></article>
         <article class="metric"><span>Recorded storage</span><strong id="storage">—</strong><progress id="quota" max="100" value="0" hidden></progress><small id="quota-note">Metadata estimate, not provider billing</small></article>
       </div>
+    </section>
+    <section id="health" class="panel inventory">
+      <div class="section-head"><div><h2>System health</h2><p>Read-only storage and cleanup diagnostics. Pending counts include upload recovery journals.</p></div><button id="check-health">Check system</button></div>
+      <dl id="health-fields" aria-live="polite"><dt>Storage privacy</dt><dd>Not checked</dd></dl>
     </section>
     <section id="inventory" class="panel inventory">
       <div class="section-head"><div><h2>Inventory</h2><p id="inventory-note">Browse and filter stored items.</p></div><button id="export">Export loaded data</button></div>
@@ -58,7 +62,7 @@
       <div id="empty" class="empty" hidden>No items match your current filters.</div>
       <footer class="inventory-footer"><span id="loaded">0 loaded</span><button id="more" hidden>Load more</button></footer>
     </section>
-    <section id="activity" class="panel activity"><div class="section-head"><div><h2>Session activity</h2><p>Actions from this login only. Permanent audit records are in server logs.</p></div><button id="clear-activity">Clear view</button></div><div id="activity-list">No actions yet.</div></section>
+    <section id="activity" class="panel activity"><div class="section-head"><div><h2>Session activity</h2><p>Actions from this login only. Deletion audit records are retained on the server for 90 days.</p></div><button id="clear-activity">Clear view</button></div><div id="activity-list">No actions yet.</div></section>
   </section>
 </main>
 <dialog id="details"><div class="dialog-head"><h2>Item details</h2><button id="close-details" aria-label="Close details">Close</button></div><dl id="detail-fields"></dl><div class="dialog-actions"><button id="copy-detail">Copy ID</button><button id="delete-detail" class="danger">Delete item</button></div></dialog>

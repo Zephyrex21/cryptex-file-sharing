@@ -17,7 +17,7 @@ const {error}=await storage.upload(object,expected,{contentType:"application/oct
 if(error)throw new Error("Test object upload failed");
 try {
   const unauth=await fetch(storage.getPublicUrl(object).data.publicUrl);
-  assert(!unauth.ok,"Private bucket must reject anonymous object URL");
+  assert([400,401,403,404].includes(unauth.status),"Private bucket must reject anonymous object URL");
   const {data,error}=await storage.createSignedUrl(object,60);
   if(error||!data?.signedUrl)throw new Error("Signed storage read failed");
   const signed=await fetch(data.signedUrl);
@@ -27,4 +27,12 @@ try {
 } finally {
   const {error}=await storage.remove([object]);
   if(error){ console.error("Test canary cleanup failed"); process.exitCode=1; }
+  else {
+    const {data,error: signError}=await storage.createSignedUrl(object,60);
+    if (!signError && data?.signedUrl) {
+      const result=await fetch(data.signedUrl,{cache:"no-store"});
+      assert([400,401,403,404].includes(result.status),"Deleted canary must not be readable");
+    }
+    console.log("Private Supabase integration: canary removed.");
+  }
 }

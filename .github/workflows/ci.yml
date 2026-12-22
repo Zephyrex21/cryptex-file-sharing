@@ -77,6 +77,57 @@ jobs:
       - run: npm run test:browser
         working-directory: e2e
 
+  mongo-integration:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start isolated replica set
+        run: |
+          docker run -d --name cryptex-test-mongo -p 127.0.0.1:27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 40); do
+            if docker exec cryptex-test-mongo mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          docker exec cryptex-test-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 40); do
+            if docker exec cryptex-test-mongo mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - run: node scripts/check-mongo-quota.mjs
+        env:
+          MONGO_TEST_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+
+  cross-browser:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: e2e
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+        working-directory: e2e
+      - run: node cross-browser.mjs
+        working-directory: e2e
+        env:
+          BROWSER_ENGINE: ${{ matrix.browser }}
+
   # Known-vulnerable PRODUCTION dependencies fail the build (high/critical only,
   # so a freshly published low/moderate advisory doesn't block unrelated work —
   # those still show up in the log). Dev-only tooling is excluded.

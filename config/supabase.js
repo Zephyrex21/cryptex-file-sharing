@@ -27,7 +27,14 @@ class RealtimeNotEnabled {
 const supabase = createClient(
   process.env.SUPABASE_URL,
   process.env.SUPABASE_SERVICE_KEY,
-  { realtime: { transport: RealtimeNotEnabled } }
+  { realtime: { transport: RealtimeNotEnabled }, global: {
+    // Limit hung storage requests. Keep an existing caller abort signal too.
+    fetch: (input, init = {}) => {
+      const timeout = AbortSignal.timeout(180_000);
+      const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+      return fetch(input, { ...init, signal });
+    },
+  } }
 );
 
 export default supabase;

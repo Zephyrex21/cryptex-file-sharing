@@ -19,3 +19,5 @@ h1,h2,p{margin:0}h1{font-size:36px;letter-spacing:-.045em;line-height:1.2}h2{fon
   .subnav{flex-wrap:wrap;gap:12px}
   .row-actions{flex-wrap:wrap}
 }
+
+#health-fields{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr);gap:8px 16px;margin:14px 0 0}#health-fields dt{color:var(--muted,#667085);font-weight:600}#health-fields dd{margin:0;overflow-wrap:anywhere}

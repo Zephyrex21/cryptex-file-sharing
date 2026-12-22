@@ -180,3 +180,7 @@ Licensed under ISC (see the package metadata). For security concerns, use the re
 ### 3.0 hardening
 
 New browser uploads bind encrypted metadata to ciphertext (v3), while retaining legacy v1/v2 reads. Durable storage deletion recovery, reservation-based quota accounting, moderator audit retention, bucket privacy diagnostics, and responsive keyboard-accessible controls improve operational reliability. See [operations](docs/OPERATIONS.md) and [security limitations](SECURITY.md).
+
+### 3.1 operational reliability
+
+Shared MongoDB quota admission, pre-upload recovery journals, authenticated storage health diagnostics, bounded storage requests and expanded integration/browser CI. See [operations](docs/OPERATIONS.md) for deployment requirements and the isolated storage test.

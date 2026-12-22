@@ -3,7 +3,8 @@ import express from "express";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 
-const mock = vi.hoisted(() => ({ find: vi.fn(), findById: vi.fn(), remove: vi.fn(), aggregate: vi.fn() }));
+const mock = vi.hoisted(() => ({ find: vi.fn(), findById: vi.fn(), remove: vi.fn(), aggregate: vi.fn(), health: vi.fn() }));
+vi.mock("../utils/operationsHealth.js", () => ({ operationsHealth: mock.health }));
 vi.mock("../models/File.js", () => ({ default: { find: mock.find, findById: mock.findById, aggregate: mock.aggregate } }));
 vi.mock("../utils/removeFileRecord.js", () => ({ removeFileRecord: mock.remove }));
 const { default: moderation } = await import("../routes/moderation.js");
@@ -62,6 +63,15 @@ describe("moderation boundary", () => {
     const response = await request("/stats");
     expect(await response.json()).toMatchObject({ total: 5, encrypted: 3, links: 1, public: 2, bytes: 12345 });
     expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+  it("protects storage diagnostics and returns only operational fields", async () => {
+    mock.health.mockResolvedValue({ bucketPrivacy:"private", signedReads:true, pendingCleanup:2, dueCleanup:1, quotaMode:"shared" });
+    expect((await request("/health", {}, "")).status).toBe(401);
+    expect(mock.health).not.toHaveBeenCalled();
+    const r = await request("/health");
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ bucketPrivacy:"private", signedReads:true, pendingCleanup:2, dueCleanup:1, quotaMode:"shared" });
+    expect(r.headers.get("cache-control")).toBe("no-store");
   });
   it("limits name search to public plaintext labels and escapes regex", async () => {
     expect((await request("/files?q=" + encodeURIComponent("a.*[b]") + "&kind=file&encryption=plain&sort=oldest")).status).toBe(200);

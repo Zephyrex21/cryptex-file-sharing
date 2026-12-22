@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import File from "../models/File.js";
 import { requireModerator } from "../middleware/moderationAuth.js";
 import { removeFileRecord } from "../utils/removeFileRecord.js";
+import { operationsHealth } from "../utils/operationsHealth.js";
 import { serverError } from "../utils/httpError.js";
 
 const router = express.Router();
@@ -23,6 +24,12 @@ router.use(rateLimit({
   windowMs: 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false,
   message: { message: "Moderation rate limit exceeded" },
 }));
+
+// Read-only operational diagnostics, available only after moderator authentication.
+router.get("/health", async (_req, res) => {
+  try { res.json(await operationsHealth()); }
+  catch { res.status(503).json({ message: "Operational diagnostics unavailable" }); }
+});
 
 // Summary is based on MongoDB records, not actual Supabase billing/storage.
 router.get("/stats", async (_req, res) => {

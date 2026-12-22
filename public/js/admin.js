@@ -24,6 +24,7 @@
     inventory.clear(); selected.clear(); activity = []; detailId = null;
     $("items").replaceChildren(); $("activity-list").textContent = "No actions yet.";
     $("detail-fields").replaceChildren(); if ($("details").open) $("details").close();
+    $("health-fields").replaceChildren(node("dt","Storage privacy"),node("dd","Not checked"));
     $("workspace").hidden = true; $("gate").hidden = false; $("lock").hidden = true;
     $("session").classList.remove("active"); $("session").lastChild.textContent = " Locked";
     $("key").value = ""; $("key").type = "password"; $("reveal").textContent = "Show"; $("reveal").setAttribute("aria-label","Show access key");
@@ -120,6 +121,21 @@
       $("quota-note").textContent = "Statistics unavailable";
     }
   }
+  async function checkHealth() {
+    if (!credential) return;
+    const current = generation, button = $("check-health");
+    button.disabled = true;
+    try {
+      const h = await request("/health");
+      if (current !== generation) return;
+      const privacy = h.bucketPrivacy === "private" ? "Private" : h.bucketPrivacy === "public" ? "Public — action required" : "Unknown — verify in Supabase";
+      const fields = [["Storage privacy",privacy],["Signed reads",h.signedReads?"Enabled":"Disabled"],["Quota coordination",h.quotaMode==="shared"?"Shared MongoDB":h.quotaMode==="local"?"Local process":"Unknown"],["Pending cleanup",String(h.pendingCleanup)],["Due for retry",String(h.dueCleanup)],["Checked",formatDate(h.checkedAt)]];
+      $("health-fields").replaceChildren(...fields.flatMap(([k,v])=>[node("dt",k),node("dd",v)]));
+    } catch (e) {
+      if (current === generation) $("health-fields").replaceChildren(node("dt","Diagnostics"),node("dd","Unavailable — retry later"));
+    } finally { button.disabled = false; }
+  }
+  $("check-health").addEventListener("click",checkHealth);
   async function load(append = false) {
     if (busy || !credential || (append && !cursor)) return;
     const current = generation; setBusy(true); status("Loading inventory…");

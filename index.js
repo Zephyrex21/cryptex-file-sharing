@@ -102,6 +102,7 @@ app.use((req, res, next) => {
   // leak to another site via the Referer header when someone follows a link
   // out of the app (e.g. a saved link's preview card).
   res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   // Tells browsers to only ever use HTTPS for this site once they've seen it
   // over HTTPS (ignored over plain http://, so harmless in local dev).
   res.setHeader("Strict-Transport-Security", "max-age=15552000");

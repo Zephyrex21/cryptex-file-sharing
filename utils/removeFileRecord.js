@@ -13,7 +13,7 @@ export async function removeFileRecord(file, bucket = process.env.SUPABASE_BUCKE
       if (file.folderId) {
         await Folder.findByIdAndUpdate(file.folderId, { $pull: { files: file._id } }, { session });
       }
-      if (storagePath) jobId = await enqueueStorageCleanup(bucket, storagePath, session);
+      if (storagePath) jobId = await enqueueStorageCleanup(bucket, storagePath, session, file.fileSize);
       await file.deleteOne({ session });
       if (moderator) await mongoose.connection.collection("moderation_audit").insertOne({
         event: "moderator_delete", itemId: String(file._id), at: new Date(),

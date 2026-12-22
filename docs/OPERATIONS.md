@@ -74,6 +74,16 @@ to reconcile only the corresponding object; avoid blanket bucket or folder delet
 - Failed upload cleanup uses the same queue when the intended storage path is known. An abrupt process crash before a cleanup job is recorded still requires operator reconciliation.
 - Moderator deletion records are stored in MongoDB with a 90-day retention index; no private filenames, credentials or decryption keys are logged. The UI's activity list remains session-local.
 - A read-only hourly bucket privacy check logs `storage_privacy` as private, public or unknown. A public or unknown result requires operator attention; no bucket settings are changed automatically.
-- Storage quotas account for in-flight reservations in a single server process. Do not scale to multiple instances without shared quota coordination. Provider usage can differ from the MongoDB estimate until retries finish.
+- Shared MongoDB quota coordination is the default in 3.1. Provider usage can still differ from the MongoDB estimate (e.g. unknown legacy orphans). Use local mode only for a single process.
 - Non-empty encrypted vaults cannot be deleted; delete their files first while the vault key is still available.
 - Run `npm run verify` and the real Chromium suite in `e2e` before deployment; external monitoring and an isolated production-like storage test require the owner's configuration.
+
+
+## 3.1 production verification
+
+- In the authenticated control center, select **System health → Check system**. It reports actual bucket visibility, configured signed-read mode, quota coordination, and cleanup counts, without exposing bucket names, object paths, credentials or user metadata. A public/unknown bucket still requires the owner to follow the private migration procedure above.
+- `STORAGE_QUOTA_MODE=shared` (default) uses MongoDB transactions and a shared lease ledger. Every admission includes committed bytes, active leases, and known pending cleanup sizes. Unreleased leases expire after one hour; object journals are checked after two hours. Storage requests time out after three minutes. Do not choose local mode for multi-instance deployments. If the shared quota database is unavailable, uploads are denied.
+- Intended object paths are recorded before uploads in shared mode. The worker only deletes explicitly journaled objects after checking metadata references; it does not scan arbitrary bucket objects. Unknown historical orphans still require a reviewed inventory.
+- Run the real MongoDB integration script against a dedicated loopback replica set: `MONGO_TEST_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' node scripts/check-mongo-quota.mjs`. This creates and deletes a randomly named isolated test database. CI runs it automatically. Firefox and WebKit smoke tests supplement the existing Chromium test.
+- Run `npm run test:storage` with a dedicated test bucket and service credentials to verify anonymous denial, signed reads, and removal. Never use the production bucket.
+- Configure Render's health check to `/readyz` and an external uptime monitor to `/healthz`. No outside monitoring vendor is provisioned automatically.

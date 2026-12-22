@@ -431,8 +431,10 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
         toast(m,'error');pw.classList.remove('show');uzone.classList.remove('busy');proc();
       }
     };
-    xhr.onerror=()=>{busy=false;toast('Server unreachable','error');pw.classList.remove('show');uzone.classList.remove('busy');proc();};
+    const interrupted=()=>{busy=false;toast('Upload interrupted. The server may have received it; check before retrying.','error');pw.classList.remove('show');uzone.classList.remove('busy');proc();};
+    xhr.onerror=interrupted;xhr.ontimeout=interrupted;xhr.onabort=interrupted;
     xhr.open('POST',`${API}/upload`);
+    xhr.timeout=240000;
     if(vaultItem&&vaultItem.shareToken){xhr.setRequestHeader('X-Share-Token',vaultItem.shareToken);xhr.setRequestHeader('X-Manage-Key',loadManageKeys()[vaultFolderId]);}
     xhr.send(fd);
   }catch(err){

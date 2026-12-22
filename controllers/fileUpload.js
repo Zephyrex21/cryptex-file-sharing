@@ -51,7 +51,7 @@ const uploadToSupabase = async (buffer, originalname, mimetype, onPath) => {
   // Unguessable 128-bit random object path (see utils/storagePaths.js) — the
   // original name only lives in the DB, never in the storage URL.
   const filePath = newObjectPath(originalname);
-  onPath(filePath);
+  await onPath(filePath);
 
   const { data, error } = await supabase.storage
     .from(BUCKET)
@@ -69,7 +69,7 @@ const uploadToSupabase = async (buffer, originalname, mimetype, onPath) => {
 // ── UPLOAD ─────────────────────────────────────────────────────────────────
 export const uploadFile = async (req, res) => {
   let filePath = null;
-  let reservation;
+  let reservation, committed = false;
 
   try {
     if (!req.file) return res.status(400).json({ message: "No file provided" });
@@ -137,7 +137,7 @@ export const uploadFile = async (req, res) => {
         req.file.buffer,
         "encrypted.bin", // extension hint only — the storage path itself is random
         "application/octet-stream",
-        p => { filePath = p; }
+        async p => { filePath = p; await reservation.track?.(BUCKET, p); }
       );
       filePath = result.filePath;
 
@@ -180,6 +180,7 @@ export const uploadFile = async (req, res) => {
         }
       }
 
+      committed = true;
       return res.status(201).json({ message: "Uploaded (end-to-end encrypted)!", file: toClientFile(file), manageKey });
     }
 
@@ -224,7 +225,7 @@ export const uploadFile = async (req, res) => {
       req.file.buffer,
       req.file.originalname,
       effectiveMimetype,
-      p => { filePath = p; }
+      async p => { filePath = p; await reservation.track?.(BUCKET, p); }
     );
     filePath = result.filePath;
 
@@ -243,13 +244,14 @@ export const uploadFile = async (req, res) => {
       visibility:   "public",
     }));
 
+    committed = true;
     res.status(201).json({ message: "Uploaded!", file: toClientFile(file), manageKey });
   } catch (e) {
-    if (filePath) {
+    if (filePath && !reservation?.track) {
       await cleanupFailedUpload(BUCKET, filePath);
     }
     serverError(res, e);
-  } finally { reservation?.release(); }
+  } finally { await reservation?.release(committed); }
 };
 
 // ── CREATE LINK ──────────────────────────────────────────────────────────────
@@ -266,12 +268,13 @@ const mirrorLinkImage = async (imageUrl) => {
     const { buffer, contentType } = await safeFetchImage(imageUrl);
     if (!(reservation = await hasStorageRoom(buffer.length, File)).ok) return null;
     path = newObjectPath(`thumb.${THUMB_EXT[contentType]}`);
+    await reservation.track?.(BUCKET, path);
     const { error } = await supabase.storage.from(BUCKET).upload(path, buffer, { contentType, upsert: false });
     if (error) throw new Error(error.message);
     return { path, size: buffer.length, reservation, url: supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl };
   } catch (e) {
-    if (path) await cleanupFailedUpload(BUCKET, path);
-    reservation?.release();
+    if (path && !reservation?.track) await cleanupFailedUpload(BUCKET, path);
+    await reservation?.release();
     console.warn(`Link preview image not mirrored: ${e.message}`);
     return null;
   }
@@ -279,7 +282,7 @@ const mirrorLinkImage = async (imageUrl) => {
 
 export const createLink = async (req, res) => {
   let mirroredPath = null;
-  let mirrored;
+  let mirrored, committed = false;
   try {
     const { url, visibility } = req.body;
     if (!url || typeof url !== "string" || !url.trim()) {
@@ -334,11 +337,12 @@ export const createLink = async (req, res) => {
       visibility:      visibility === "private" ? "private" : "public",
     }));
 
+    committed = true;
     res.status(201).json({ message: "Link added!", file: toClientFile(file), manageKey });
   } catch (e) {
-    if (mirroredPath) await cleanupFailedUpload(BUCKET, mirroredPath); // don't orphan the thumbnail
+    if (mirroredPath && !mirrored?.reservation.track) await cleanupFailedUpload(BUCKET, mirroredPath); // don't orphan the thumbnail
     serverError(res, e);
-  } finally { mirrored?.reservation.release(); }
+  } finally { await mirrored?.reservation.release(committed); }
 };
 
 // ── GET ALL ────────────────────────────────────────────
