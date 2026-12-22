@@ -302,6 +302,7 @@ export const deleteFolder = async (req, res) => {
       return res.status(403).json({ message: mutationDeniedMessage(folder, "folder") });
     }
 
+    if (folder.encrypted && folder.files.length) return res.status(409).json({ message: "Remove the files from this vault before deleting it; they need the vault key." });
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
@@ -316,14 +317,20 @@ export const deleteFolder = async (req, res) => {
             { session }
           );
         }
-        await folder.deleteOne({ session });
+        if (folder.encrypted) {
+          const result = await Folder.deleteOne({ _id: folder._id, files: { $size: 0 } }, { session });
+          if (!result.deletedCount) { const error = new Error("Vault is no longer empty"); error.vaultConflict = true; throw error; }
+        } else await folder.deleteOne({ session });
       });
     } finally {
       await session.endSession();
     }
 
     res.status(200).json({ message: "Folder deleted! Files are still in your vault." });
-  } catch (e) { serverError(res, e); }
+  } catch (e) {
+    if (e.vaultConflict) return res.status(409).json({ message: "Vault changed; refresh and remove its files first." });
+    serverError(res, e);
+  }
 };
 
 // ── ADD FILE TO FOLDER ─────────────────────────────────────────────────────

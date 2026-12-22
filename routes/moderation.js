@@ -89,9 +89,9 @@ router.delete("/files/:id", async (req, res) => {
     const file = await File.findById(id);
     if (!file) return res.status(404).json({ message: "Not found" });
     // The same transaction/storage cleanup used by ordinary owner deletion.
-    const { storageRemoved } = await removeFileRecord(file);
+    const { storageRemoved } = await removeFileRecord(file, undefined, { moderator: true });
     console.info(JSON.stringify({ event: "moderator_delete", id, storageRemoved, at: new Date().toISOString() }));
-    res.json({ deleted: true, storageRemoved, message: storageRemoved ? "Item deleted" : "Record deleted; storage cleanup requires review" });
+    res.json({ deleted: true, storageRemoved, message: storageRemoved ? "Item deleted" : "Record deleted; storage cleanup queued for retry" });
   } catch (e) { serverError(res, e); }
 });
 

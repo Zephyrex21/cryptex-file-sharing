@@ -1,4 +1,4 @@
-// Browser-only cryptography. Compatible with v1 and v2 stored ciphertext.
+// Browser-only cryptography. Compatible with v1, v2 and v3 stored ciphertext.
 function buf2b64url(buf){
   let bin='';const bytes=new Uint8Array(buf);
   for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
@@ -34,14 +34,14 @@ async function importKeyB64url(str){
 // Reusing an IV under the same key across two different plaintexts (e.g.
 // content + filename) breaks GCM's authentication guarantee entirely, so
 // content/name/mimetype each get an independent IV, never shared.
-async function encryptBuffer(key,arrayBuffer){
+async function encryptBuffer(key,arrayBuffer,aad){
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,arrayBuffer);
+  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,...(aad?{additionalData:aad}:{})},key,arrayBuffer);
   return{ciphertext,ivB64:buf2b64(iv)};
 }
-async function decryptBuffer(key,ciphertextBuf,ivB64){
+async function decryptBuffer(key,ciphertextBuf,ivB64,aad){
   const iv=new Uint8Array(b642buf(ivB64));
-  return crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertextBuf);
+  return crypto.subtle.decrypt({name:'AES-GCM',iv,...(aad?{additionalData:aad}:{})},key,ciphertextBuf);
 }
 // ── Chunked encryption (format v2) ───────────────────────────────────────────
 // A single AES-GCM call needs the WHOLE file as one buffer — so encrypting or
@@ -59,49 +59,63 @@ async function decryptBuffer(key,ciphertextBuf,ivB64){
 // already stored in v1 still decrypts, via decryptFileResponse() below.
 const ENC_CHUNK_BYTES=1048576,ENC_RECORD_OVERHEAD=28; // 12-byte IV + 16-byte tag
 const ENC_RECORD_BYTES=ENC_CHUNK_BYTES+ENC_RECORD_OVERHEAD;
-function chunkAad(index,isLast){
-  const a=new Uint8Array(8);a[0]=0x43;a[1]=0x58;a[2]=0x32; // "CX2"
-  a[3]=isLast?1:0;new DataView(a.buffer).setUint32(4,index);return a;
+function chunkAad(index,isLast,binding){
+  const a=new Uint8Array(binding?40:8);a[0]=0x43;a[1]=0x58;a[2]=binding?0x33:0x32; // "CX2"
+  a[3]=isLast?1:0;new DataView(a.buffer).setUint32(4,index);if(binding)a.set(binding,8);return a;
 }
 function encryptedSizeOf(plainBytes){ // what the server will receive for a plaintext of this size
   return plainBytes<=ENC_CHUNK_BYTES?plainBytes+16:plainBytes+ENC_RECORD_OVERHEAD*Math.ceil(plainBytes/ENC_CHUNK_BYTES);
 }
-async function encryptFileChunked(key,file){
+async function encryptFileChunked(key,file,binding){
   const total=Math.max(1,Math.ceil(file.size/ENC_CHUNK_BYTES)),parts=[];
   for(let i=0;i<total;i++){
     const plain=await file.slice(i*ENC_CHUNK_BYTES,Math.min(file.size,(i+1)*ENC_CHUNK_BYTES)).arrayBuffer();
     const iv=crypto.getRandomValues(new Uint8Array(12));
-    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:chunkAad(i,i===total-1)},key,plain);
+    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:chunkAad(i,i===total-1,binding)},key,plain);
     parts.push(iv,ct);
   }
   return new Blob(parts,{type:'application/octet-stream'});
 }
-async function decryptChunkedBlob(key,blob,type){
+async function decryptChunkedBlob(key,blob,type,binding){
   const size=blob.size;
   if(size<ENC_RECORD_OVERHEAD||(size%ENC_RECORD_BYTES!==0&&size%ENC_RECORD_BYTES<ENC_RECORD_OVERHEAD))throw new Error('Malformed encrypted file');
   const total=Math.ceil(size/ENC_RECORD_BYTES),out=[];
   for(let i=0;i<total;i++){
     const rec=new Uint8Array(await blob.slice(i*ENC_RECORD_BYTES,Math.min(size,(i+1)*ENC_RECORD_BYTES)).arrayBuffer());
-    out.push(await crypto.subtle.decrypt({name:'AES-GCM',iv:rec.subarray(0,12),additionalData:chunkAad(i,i===total-1)},key,rec.subarray(12)));
+    out.push(await crypto.subtle.decrypt({name:'AES-GCM',iv:rec.subarray(0,12),additionalData:chunkAad(i,i===total-1,binding)},key,rec.subarray(12)));
   }
   return new Blob(out,{type:type||'application/octet-stream'});
 }
 // Decrypts a fetched ciphertext response into a plaintext Blob, whichever format
 // the file was stored in (f.encVersion is 2 for chunked files, absent/1 for the rest).
 async function decryptFileResponse(key,res,f,type){
-  if(f.encVersion===2){
+  if(f.encVersion===2||f.encVersion===3){
     const cipher=res.blob?await res.blob():new Blob([await res.arrayBuffer()]);
-    return decryptChunkedBlob(key,cipher,type);
+    return decryptChunkedBlob(key,cipher,type,f.encVersion===3?await metadataBinding(f):undefined);
   }
   const plain=await decryptBuffer(key,await res.arrayBuffer(),f.encryptionIV);
   return new Blob([plain],{type:type||'application/octet-stream'});
 }
-async function encryptString(key,str){
-  const{ciphertext,ivB64}=await encryptBuffer(key,new TextEncoder().encode(str));
+async function encryptString(key,str,aad){
+  const{ciphertext,ivB64}=await encryptBuffer(key,new TextEncoder().encode(str),aad);
   return{cipherB64:buf2b64(ciphertext),ivB64};
 }
-async function decryptString(key,cipherB64,ivB64){
-  const plain=await decryptBuffer(key,b642buf(cipherB64),ivB64);
+async function decryptString(key,cipherB64,ivB64,aad){
+  const plain=await decryptBuffer(key,b642buf(cipherB64),ivB64,aad);
   return new TextDecoder().decode(plain);
 }
 
+
+// V3 binds each record to the exact encrypted metadata pair, and labels each
+// metadata role with distinct authenticated data. Legacy v1/v2 remain readable.
+function metadataRole(role){return new TextEncoder().encode('Cryptex v3 '+role);}
+async function metadataBinding(f){
+  const encoded=new TextEncoder().encode(JSON.stringify([f.encryptedName,f.encryptedNameIV,f.encryptedMimeType,f.encryptedMimeTypeIV]));
+  return new Uint8Array(await crypto.subtle.digest('SHA-256',encoded));
+}
+async function decryptFileMetadata(key,f,role){
+  return role==='name'
+    ? decryptString(key,f.encryptedName,f.encryptedNameIV,f.encVersion===3?metadataRole('name'):undefined)
+    : decryptString(key,f.encryptedMimeType,f.encryptedMimeTypeIV,f.encVersion===3?metadataRole('mime'):undefined);
+}
+function encryptedSizeV3(n){return n+ENC_RECORD_OVERHEAD*Math.max(1,Math.ceil(n/ENC_CHUNK_BYTES));}

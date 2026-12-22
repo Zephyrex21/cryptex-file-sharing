@@ -11,9 +11,9 @@ const sb = vi.hoisted(() => ({
   remove: vi.fn(async () => ({ error: null })),
 }));
 vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => sb } } }));
-vi.mock("mongoose", () => ({ default: { startSession: vi.fn(async () => ({ withTransaction: async (f) => f(), endSession: async () => {} })) } }));
+vi.mock("mongoose", () => ({ default: { connection: { collection: () => ({ insertOne: async () => ({ insertedId: "job" }), deleteOne: async () => {} }) }, startSession: vi.fn(async () => ({ withTransaction: async (f) => f(), endSession: async () => {} })) } }));
 vi.mock("../models/File.js", () => ({
-  default: { create: vi.fn(), findById: vi.fn(), find: vi.fn(), findOne: vi.fn(), deleteOne: vi.fn(), updateOne: vi.fn(), countDocuments: vi.fn() },
+  default: { exists: async () => null, create: vi.fn(), findById: vi.fn(), find: vi.fn(), findOne: vi.fn(), deleteOne: vi.fn(), updateOne: vi.fn(), countDocuments: vi.fn() },
 }));
 vi.mock("../models/Folder.js", () => ({ default: { create: vi.fn(), findById: vi.fn(), find: vi.fn(), updateOne: vi.fn() } }));
 

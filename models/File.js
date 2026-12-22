@@ -44,7 +44,7 @@ const fileSchema = new mongoose.Schema(
     // Ciphertext format. 1 = one AES-GCM blob (IV in `encryptionIV`); 2 = chunked
     // records, each carrying its own IV (see utils/encMeta.js). Files uploaded before
     // v2 existed have no value here and are v1.
-    encVersion: { type: Number, enum: [1, 2], default: 1 },
+    encVersion: { type: Number, enum: [1, 2, 3], default: 1 },
 
     // Base64 12-byte GCM IV used for the file *content*. Required if encrypted.
     encryptionIV: { type: String, default: null },

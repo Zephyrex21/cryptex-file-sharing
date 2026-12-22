@@ -410,7 +410,7 @@ const clip = await S.ev("window.__clip || ''");
 ok(clip.includes("?token=tok321#key=" + K) && !clip.split("#")[0].includes(K), "the copied link carries the key ONLY after the # (never in the path or query)", clip.slice(0, 60));
 // 3) recipient side: unlock with the key, decrypt, download
 await S.ev(`(async()=>{const u=window.__up;const f={_id:'${"f".repeat(24)}',encrypted:true,shareToken:'tok321',fileSize:window.__cipher.byteLength,createdAt:new Date().toISOString(),
-  encryptionIV:u.iv,encryptedName:u.encryptedName,encryptedNameIV:u.encryptedNameIV,encryptedMimeType:u.encryptedMimeType,encryptedMimeTypeIV:u.encryptedMimeTypeIV};
+  encVersion:Number(u.encVersion||1),encryptionIV:u.iv,encryptedName:u.encryptedName,encryptedNameIV:u.encryptedNameIV,encryptedMimeType:u.encryptedMimeType,encryptedMimeTypeIV:u.encryptedMimeTypeIV};
   tokenModalFile=f; await renderUnlockedEncryptedModal(f,'${K}'); await decryptAndDownloadEnc(f._id);})()`); await S.tick(300);
 const dec = await S.ev(`(async()=>{const b=window.__plain; if(!b) return null; return await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsText(b)})})()`);
 ok(dec === "hello secret world", "…and the recipient's browser decrypts it back to the exact original", String(dec));
@@ -426,7 +426,7 @@ const leaks = reqs.filter((r) => needles.some((n) => (r.url + r.h + r.b).include
 ok(leaks.length === 0, "the key (url-safe, standard base64, or hex) appears in NO request URL, header or body", JSON.stringify(leaks).slice(0, 160));
 const up = reqs.find((r) => r.k === "xhr");
 const fields = up.b.split("&").map((x) => x.split("=")[0]);
-ok(fields.every((f) => ["encrypted", "iv", "encryptedName", "encryptedNameIV", "encryptedMimeType", "encryptedMimeTypeIV", "file"].includes(f)), "the upload carries only ciphertext + IVs — no key field", fields.join(","));
+ok(fields.every((f) => ["encrypted", "encVersion", "iv", "encryptedName", "encryptedNameIV", "encryptedMimeType", "encryptedMimeTypeIV", "file"].includes(f)), "the upload carries only ciphertext + IVs — no key field", fields.join(","));
 ok(!/secret-plan|hello secret world/.test(up.b + up.url), "neither the real filename nor the plaintext is in the upload request");
 const stores = await S.ev(`JSON.stringify([JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.cookie])`);
 ok(needles.every((n) => !stores.includes(n)), "the key is not in localStorage, sessionStorage or cookies");
@@ -518,7 +518,7 @@ ok(db.log[0].includes("?x=1") && db.log[0].includes("share=tok1234567"), "other 
 ok(!!(await S.ev("(()=>{const u=moveTokensToHeaders('/api/files/x?token=a&sourceToken=b&fileToken=c');return JSON.stringify(u)})()")).includes('"X-Source-Token":"b"'), "token, sourceToken and fileToken each map to their own header");
 
 // ───────────────────────── S28: chunked encryption through the real UI ─────────────────────────
-section("S28 A multi-MiB encrypted upload is chunked (v2), round-trips through the real UI, and never leaks the key");
+section("S28 A multi-MiB encrypted upload is chunked (v3), round-trips through the real UI, and never leaks the key");
 reset(); S = await boot();
 await S.ev(`(()=>{
   const toAB=(blob)=>new Promise((res)=>{const r=new FileReader();r.onload=()=>res(r.result);r.readAsArrayBuffer(blob);});
@@ -533,7 +533,7 @@ await S.ev(`(()=>{
     open(m,u){this.m=m;this.u=u} setRequestHeader(){}
     send(b){ const f={}; if(b&&b.entries) for(const [k,v] of b.entries()) f[k]=v; window.__up=f;
       toAB(f.file).then((ab)=>{window.__cipher=ab;});
-      this.status=201; this.responseText=JSON.stringify({file:{_id:'e'.repeat(24),shareToken:'tok999',encrypted:true,encVersion:f.encVersion==='2'?2:1,fileSize:f.file.size,createdAt:new Date().toISOString()}});
+      this.status=201; this.responseText=JSON.stringify({file:{_id:'e'.repeat(24),shareToken:'tok999',encrypted:true,encVersion:Number(f.encVersion||1),fileSize:f.file.size,createdAt:new Date().toISOString()}});
       setTimeout(()=>this.onload&&this.onload(),0); } };
   URL.createObjectURL=(b)=>{window.__plain=b;return 'blob:canary'}; URL.revokeObjectURL=()=>{}; HTMLAnchorElement.prototype.click=()=>{};
 
@@ -542,12 +542,12 @@ const BIG = 2 * 1024 * 1024 + 12345; // three records
 await S.ev(`(()=>{ const u=new Uint8Array(${BIG}); for(let i=0;i<u.length;i++) u[i]=(i*31+7)&255; window.__orig=u;
   doUpload(new File([u],'big.bin',{type:'application/octet-stream'})); })()`); await S.tick(1500);
 const upFields = JSON.parse(await S.ev(`JSON.stringify(Object.keys(window.__up||{}))`));
-ok(upFields.includes("encVersion") && !upFields.includes("iv"), "a file over 1 MiB is sent as chunked v2 (encVersion=2, no single IV)", upFields.join(","));
+ok(upFields.includes("encVersion") && !upFields.includes("iv"), "a file over 1 MiB is sent as chunked v3 (encVersion=3, no single IV)", upFields.join(","));
 const upInfo = JSON.parse(await S.ev(`JSON.stringify({v:window.__up&&window.__up.encVersion,size:window.__cipher&&window.__cipher.byteLength,expect:encryptedSizeOf(${BIG})})`));
-ok(upInfo.v === "2" && upInfo.size === upInfo.expect && upInfo.size === BIG + 3 * 28, "the ciphertext is exactly plaintext + 28 bytes per record", JSON.stringify(upInfo));
+ok(upInfo.v === "3" && upInfo.size === upInfo.expect && upInfo.size === BIG + 3 * 28, "the ciphertext is exactly plaintext + 28 bytes per record", JSON.stringify(upInfo));
 const K28 = await S.ev(`encKeyCache.get('${"e".repeat(24)}')||''`);
 ok(/^[A-Za-z0-9_-]{43}$/.test(K28), "a key was generated client-side");
-await S.ev(`(async()=>{const u=window.__up;const f={_id:'${"e".repeat(24)}',encrypted:true,encVersion:2,shareToken:'tok999',fileSize:window.__cipher.byteLength,createdAt:new Date().toISOString(),
+await S.ev(`(async()=>{const u=window.__up;const f={_id:'${"e".repeat(24)}',encrypted:true,encVersion:3,shareToken:'tok999',fileSize:window.__cipher.byteLength,createdAt:new Date().toISOString(),
   encryptedName:u.encryptedName,encryptedNameIV:u.encryptedNameIV,encryptedMimeType:u.encryptedMimeType,encryptedMimeTypeIV:u.encryptedMimeTypeIV};
   tokenModalFile=f; await renderUnlockedEncryptedModal(f,'${K28}'); await decryptAndDownloadEnc(f._id);})()`); await S.tick(1500);
 const same = await S.ev(`(async()=>{const b=window.__plain; if(!b) return 'no-blob'; const ab=await b.arrayBuffer(); const a=new Uint8Array(ab),o=window.__orig; if(a.length!==o.length) return 'len '+a.length; for(let i=0;i<a.length;i++) if(a[i]!==o[i]) return 'diff@'+i; return 'same';})()`);

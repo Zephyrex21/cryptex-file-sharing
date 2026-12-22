@@ -15,6 +15,9 @@ import File from "./models/File.js";
 import Folder from "./models/Folder.js";
 import supabase from "./config/supabase.js";
 import { purgeExpiredPrivateFiles } from "./utils/purgeExpired.js";
+import { removeFileRecord } from "./utils/removeFileRecord.js";
+import { checkBucketPrivacy } from "./utils/storageHealth.js";
+import { initStorageCleanup, retryStorageCleanup } from "./utils/storageCleanup.js";
 import { migrateLegacyTokens } from "./utils/migrateLegacyTokens.js";
 
 const require = createRequire(import.meta.url);
@@ -32,6 +35,21 @@ const __dirname  = path.dirname(__filename);
 // Background, best-effort: give any pre-token legacy documents a token (see the
 // util for why this no longer happens inside GET handlers).
 connectDB()
+  .then(async () => {
+    try { await initStorageCleanup(); } catch { console.warn("Storage cleanup indexes unavailable"); }
+    let running = false;
+    const run = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const result = await retryStorageCleanup();
+        if (result.removed || result.deferred) console.info(JSON.stringify({ event: "storage_cleanup", ...result }));
+      } catch { console.warn("Storage cleanup worker unavailable"); }
+      finally { running = false; }
+    };
+    setInterval(run, 60_000).unref();
+    await run();
+  })
   .then(() => migrateLegacyTokens({ File, Folder }))
   .then((n) => { if (n) console.log(`🔑 Assigned share tokens to ${n} legacy item(s)`); })
   .catch((e) => console.warn(`Legacy-token migration skipped: ${e.message}`));
@@ -175,6 +193,13 @@ app.use((err, req, res, next) => {
 
 const server = app.listen(PORT, () => {
   console.log(`🚀 Server running at http://localhost:${PORT}`);
+  const checkStorage = async () => {
+    const privacy = await checkBucketPrivacy(supabase, process.env.SUPABASE_BUCKET || "cloudvault-files");
+    if (privacy !== "private") console.warn(JSON.stringify({ event: "storage_privacy", status: privacy }));
+    else console.info(JSON.stringify({ event: "storage_privacy", status: privacy }));
+  };
+  void checkStorage();
+  setInterval(checkStorage, 60 * 60_000).unref();
 
   // Opt-in: delete private files whose token expired more than N days ago.
   // Does nothing unless PURGE_EXPIRED_AFTER_DAYS is set to a positive number.
@@ -182,7 +207,7 @@ const server = app.listen(PORT, () => {
   if (purgeDays > 0) {
     const run = () =>
       purgeExpiredPrivateFiles({
-        File, Folder, supabase, bucket: process.env.SUPABASE_BUCKET || "cloudvault-files", olderThanDays: purgeDays,
+        File, Folder, supabase, bucket: process.env.SUPABASE_BUCKET || "cloudvault-files", olderThanDays: purgeDays, removeRecord: removeFileRecord,
       })
         .then((r) => { if (r.purged || r.failed) console.log(`🧹 Expired-file purge: ${r.purged} removed, ${r.failed} failed`); })
         .catch((e) => console.warn(`Expired-file purge error: ${e.message}`));

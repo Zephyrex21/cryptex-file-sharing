@@ -15,11 +15,7 @@ is genuinely encrypted or detect malware within it.
 ## How it works
 - The browser generates a random **AES-256-GCM** key (Web Crypto, `crypto.subtle.generateKey`), encrypts the file,
   its name and its MIME type (each with its **own random 96-bit IV**) and uploads only ciphertext + IVs.
-- **Two content formats.** Files up to 1 MiB are one AES-GCM blob (v1). Larger files are encrypted in 1 MiB **records**
-  (v2): `IV(12) | AES-GCM(chunk)`, a fresh random IV per record, and each record's authenticated data binds its **index**
-  and a **last-record flag** — so reordering, duplicating, dropping or appending records (including truncating at a
-  record boundary) fails the tag check. This keeps browser memory near one chunk instead of ~3× the file. Every file
-  stored in v1 still decrypts.
+- **Versioned content formats.** New browser uploads use v3: 1 MiB AES-GCM records with independent random IVs, authenticated record order, final-record flag, and a SHA-256 digest of the exact encrypted filename and MIME fields. Metadata roles have separate authenticated labels. Older v1 and v2 content remains readable.
 - The key travels only inside the share link's **`#fragment`** — browsers never send the fragment in an HTTP
   request, so it is absent from the server, its logs, Supabase, proxies and `Referer` headers
   (`Referrer-Policy: no-referrer` is also set).
@@ -52,9 +48,7 @@ is genuinely encrypted or detect malware within it.
    does cut off server access ✔. This is *not* revocation of a key someone already has — the key can't be changed, and a
    vault key is shared by all its files. Size and upload time are visible to the server. A view limit counts how often a
    link is *opened*, not how many follow-up requests that view makes.
-5. **Integrity of *which* ciphertext goes with *which* name is not bound** (tracked in `tests/cryptoAudit.test.js`).
-   A party who can write the database could swap two files' encrypted names, or substitute one file's ciphertext for
-   another *within the same vault/key*. They cannot read or forge content. *Planned: bind file identity and encrypted metadata in a future format.*
+5. **Historical v1/v2 content does not bind metadata to content.** V3 rejects partial substitution of metadata or ciphertext within a vault. Entire coherent encrypted records can still be substituted by a malicious server with database and storage access; v3 does not authenticate server-assigned file IDs or prevent rollback. Existing ciphertext is not migrated, and this format has not received an independent cryptographic audit.
 6. Endpoint malware, shoulder-surfing and screenshots are out of scope.
 7. **A passphrase on top of the link** (so link-alone is not enough) is not implemented yet.
 

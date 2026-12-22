@@ -5,7 +5,7 @@ const session = {
   endSession: vi.fn(async () => {}),
 };
 const remove = vi.fn(async () => ({ error: null }));
-vi.mock("mongoose", () => ({ default: { startSession: vi.fn(async () => session) } }));
+vi.mock("mongoose", () => ({ default: { startSession: vi.fn(async () => session), connection: { collection: () => ({ insertOne: vi.fn(async () => ({ insertedId: "job" })), deleteOne: vi.fn(async () => {}) }) } } }));
 vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => ({ remove }) } } }));
 vi.mock("../models/File.js", () => ({ default: { findById: vi.fn() } }));
 vi.mock("../models/Folder.js", () => ({ default: { findByIdAndUpdate: vi.fn() } }));

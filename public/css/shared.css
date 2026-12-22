@@ -18,18 +18,7 @@
 @font-face{font-family:"Inter Fallback";src:local("Arial");ascent-override:90.49%;descent-override:22.56%;line-gap-override:0%;size-adjust:107.06%}
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 
-/* ── Smooth cross-page navigation (Home <-> Vault) ───────────────────────────
-   Progressive enhancement only — browsers without support (anything but
-   Chrome 126+ at time of writing) just navigate normally with zero visual
-   change, so this is safe to ship unconditionally. */
-@view-transition{navigation:auto}
-@media(prefers-reduced-motion:reduce){
-  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
-}
-::view-transition-old(root){animation:pageFadeOut .22s cubic-bezier(0.4,0,0.2,1) both}
-::view-transition-new(root){animation:pageFadeIn .28s cubic-bezier(0.4,0,0.2,1) both}
-@keyframes pageFadeOut{to{opacity:0;transform:scale(.985)}}
-@keyframes pageFadeIn{from{opacity:0;transform:scale(1.01)}}
+/* Native page navigation avoids aborted cross-document transitions. */
 :root{
   --bg:#F4F4FB;--bg2:#E8E8F3;--surf:rgba(255,255,255,0.9);--surf2:#fff;--surfh:#F0F0FA;
   --b1:rgba(0,0,0,0.07);--b2:rgba(0,0,0,0.13);
@@ -248,3 +237,9 @@ html.cmdk-open{overflow:hidden}
 .cmdk-foot kbd{padding:3px 5px}
 @media(max-width:560px){.cmdk{padding-top:9vh}.cmdk-foot{display:none}.cmdk-sub{display:none}}
 @media(prefers-reduced-motion:reduce){.cmdk,.cmdk-box,.cmdk-ico{transition:none}}
+
+/* Keyboard users must be able to locate controls in either theme. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 3px;
+}

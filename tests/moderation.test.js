@@ -90,7 +90,7 @@ describe("moderation boundary", () => {
   it("deletes private/legacy records without needing their creator or read keys", async () => {
     const res = await request("/files/" + id, { method: "DELETE", body: JSON.stringify({ confirmId: id }) });
     expect(res.status).toBe(200); expect(await res.json()).toMatchObject({ deleted: true, storageRemoved: true });
-    expect(mock.remove).toHaveBeenCalledWith(expect.objectContaining({ _id: id }));
+    expect(mock.remove).toHaveBeenCalledWith(expect.objectContaining({ _id: id }), undefined, { moderator: true });
   });
   it("reports partial cleanup instead of claiming storage was removed", async () => {
     mock.remove.mockResolvedValue({ storageRemoved: false });

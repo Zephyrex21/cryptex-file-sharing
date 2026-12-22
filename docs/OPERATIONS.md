@@ -66,3 +66,14 @@ Rotate the operator credential if disclosed, revoke or rotate affected share tok
 and review deployment and storage logs. Removing an item cannot erase previously downloaded copies.
 If metadata removal succeeds but object removal fails, use the secure Supabase dashboard or server logs
 to reconcile only the corresponding object; avoid blanket bucket or folder deletions.
+
+
+## Recovery and monitoring (3.0)
+
+- The deletion transaction creates a durable storage cleanup job. A bounded worker retries pending jobs every minute with backoff, and checks that an object is not still referenced before retrying. Monitor structured `storage_cleanup` events. This is not a full bucket-wide orphan scanner.
+- Failed upload cleanup uses the same queue when the intended storage path is known. An abrupt process crash before a cleanup job is recorded still requires operator reconciliation.
+- Moderator deletion records are stored in MongoDB with a 90-day retention index; no private filenames, credentials or decryption keys are logged. The UI's activity list remains session-local.
+- A read-only hourly bucket privacy check logs `storage_privacy` as private, public or unknown. A public or unknown result requires operator attention; no bucket settings are changed automatically.
+- Storage quotas account for in-flight reservations in a single server process. Do not scale to multiple instances without shared quota coordination. Provider usage can differ from the MongoDB estimate until retries finish.
+- Non-empty encrypted vaults cannot be deleted; delete their files first while the vault key is still available.
+- Run `npm run verify` and the real Chromium suite in `e2e` before deployment; external monitoring and an isolated production-like storage test require the owner's configuration.

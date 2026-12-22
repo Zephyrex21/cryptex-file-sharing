@@ -13,7 +13,7 @@ const sb = vi.hoisted(() => ({
 vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => sb } } }));
 vi.mock("dns/promises", () => ({ default: { lookup: vi.fn() }, lookup: vi.fn() }));
 vi.mock("../models/File.js", () => ({
-  default: { create: vi.fn(), findById: vi.fn(), findOne: vi.fn(), find: vi.fn(), countDocuments: vi.fn() },
+  default: { exists: async () => null, create: vi.fn(), findById: vi.fn(), findOne: vi.fn(), find: vi.fn(), countDocuments: vi.fn() },
 }));
 vi.mock("../models/Folder.js", () => ({ default: { find: vi.fn(), findById: vi.fn(), findByIdAndUpdate: vi.fn() } }));
 // createLink's network helpers are mocked here; their real behaviour is covered below via real local servers.
@@ -42,6 +42,7 @@ const jsonOf = (r) => r.json.mock.calls[0]?.[0];
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
 beforeEach(() => {
+  vi.spyOn(mongoose.connection, "collection").mockReturnValue({ insertOne: async () => ({ insertedId: "job" }), deleteOne: async () => {} });
   for (const m of [File, Folder]) Object.values(m).forEach((fn) => fn.mockReset?.());
   Object.values(sb).forEach((fn) => fn.mockClear());
   lp.isSafeUrl.mockResolvedValue(true);

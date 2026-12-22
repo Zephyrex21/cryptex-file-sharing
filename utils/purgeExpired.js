@@ -9,7 +9,7 @@
 //
 // Storage is removed FIRST and the DB row only if that succeeded, so a storage
 // failure is simply retried on the next run instead of orphaning bytes.
-export const purgeExpiredPrivateFiles = async ({ File, Folder, supabase, bucket, olderThanDays, now = new Date(), batch = 100 }) => {
+export const purgeExpiredPrivateFiles = async ({ File, Folder, supabase, bucket, olderThanDays, now = new Date(), batch = 100, removeRecord }) => {
   const cutoff = new Date(now.getTime() - olderThanDays * 86_400_000);
   const docs = await File.find({
     visibility: "private",
@@ -19,6 +19,11 @@ export const purgeExpiredPrivateFiles = async ({ File, Folder, supabase, bucket,
   let purged = 0, failed = 0;
   for (const f of docs) {
     try {
+      if (removeRecord) {
+        await removeRecord(f, bucket);
+        purged++;
+        continue;
+      }
       const storagePath = f.filePath || f.cloudinaryId;
       if (storagePath) {
         const { error } = await supabase.storage.from(bucket).remove([storagePath]);

@@ -11,11 +11,10 @@ import { TextEncoder, TextDecoder } from "node:util";
 const root = path.resolve(__dirname, "..");
 const appJs = fs.readFileSync(path.join(root, "public/js/crypto.js"), "utf8");
 const start = appJs.indexOf("function buf2b64url(buf)");
-const endFn = appJs.indexOf("async function decryptString");
-const end = appJs.indexOf("\n}\n", endFn) + 3;
+const end = appJs.length;
 const C = new Function("crypto", "btoa", "atob", "TextEncoder", "TextDecoder", "Blob",
   appJs.slice(start, end) +
-  ";return {genAesKey,exportKeyB64url,importKeyB64url,encryptBuffer,decryptBuffer,encryptString,decryptString,b64url2buf,b642buf,buf2b64,encryptFileChunked,decryptChunkedBlob,decryptFileResponse,encryptedSizeOf,chunkAad,ENC_CHUNK_BYTES,ENC_RECORD_BYTES};"
+  ";return {genAesKey,exportKeyB64url,importKeyB64url,encryptBuffer,decryptBuffer,encryptString,decryptString,b64url2buf,b642buf,buf2b64,encryptFileChunked,decryptChunkedBlob,decryptFileResponse,encryptedSizeOf,metadataRole,metadataBinding,decryptFileMetadata,encryptedSizeV3,chunkAad,ENC_CHUNK_BYTES,ENC_RECORD_BYTES};"
 )(crypto, globalThis.btoa, globalThis.atob, TextEncoder, TextDecoder, Blob);
 
 const bytes = (n) => { const b = new Uint8Array(n); for (let i = 0; i < n; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(n, i + 65536))); return b; };
@@ -242,5 +241,25 @@ describe("chunked encryption (v2) — large files without holding them in memory
   it("the authenticated-data layout is stable: 'CX2' + last flag + big-endian index", () => {
     expect(Array.from(C.chunkAad(0, false))).toEqual([0x43, 0x58, 0x32, 0, 0, 0, 0, 0]);
     expect(Array.from(C.chunkAad(258, true))).toEqual([0x43, 0x58, 0x32, 1, 0, 0, 1, 2]);
+  });
+});
+
+
+describe("v3 metadata binding", () => {
+  it("authenticates both metadata roles and rejects content from another file under the same key", async () => {
+    const k = await C.genAesKey();
+    const make = async (name) => {
+      const n = await C.encryptString(k,name,C.metadataRole("name"));
+      const m = await C.encryptString(k,"text/plain",C.metadataRole("mime"));
+      const f = {encVersion:3,encryptedName:n.cipherB64,encryptedNameIV:n.ivB64,encryptedMimeType:m.cipherB64,encryptedMimeTypeIV:m.ivB64};
+      const blob = await C.encryptFileChunked(k,new Blob([name]),await C.metadataBinding(f));
+      return {f,blob};
+    };
+    const a = await make("a.txt"), b = await make("b.txt");
+    expect(await C.decryptFileMetadata(k,a.f,"name")).toBe("a.txt");
+    expect(await (await C.decryptFileResponse(k,{blob:async()=>a.blob},a.f,"text/plain")).text()).toBe("a.txt");
+    await expect(C.decryptFileResponse(k,{blob:async()=>b.blob},a.f,"text/plain")).rejects.toThrow();
+    await expect(C.decryptFileMetadata(k,{...a.f,encryptedName:a.f.encryptedMimeType,encryptedNameIV:a.f.encryptedMimeTypeIV},"name")).rejects.toThrow();
+    expect(a.blob.size).toBe(C.encryptedSizeV3(5));
   });
 });

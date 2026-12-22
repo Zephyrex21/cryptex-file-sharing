@@ -205,13 +205,14 @@
                     "type": "string",
                     "enum": [
                       "1",
-                      "2"
+                      "2",
+                      "3"
                     ],
                     "default": "1"
                   },
                   "iv": {
                     "type": "string",
-                    "description": "Required for v1, omitted for v2"
+                    "description": "Required for v1, omitted for v2/v3"
                   },
                   "encryptedName": {
                     "type": "string"

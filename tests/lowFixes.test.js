@@ -16,7 +16,7 @@ vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => sb }
 // The model mocks are only active for the controller tests (see the describe
 // blocks below); the schema-contract block imports the real models via importActual.
 vi.mock("../models/File.js", () => ({
-  default: { create: vi.fn(), findById: vi.fn(), findByIdAndUpdate: vi.fn(), find: vi.fn(), countDocuments: vi.fn() },
+  default: { exists: async () => null, create: vi.fn(), findById: vi.fn(), findByIdAndUpdate: vi.fn(), find: vi.fn(), countDocuments: vi.fn() },
 }));
 vi.mock("../models/Folder.js", () => ({
   default: { create: vi.fn(), findById: vi.fn(), findByIdAndUpdate: vi.fn(), find: vi.fn() },
@@ -41,6 +41,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
 const pngReq = () => ({ file: { buffer: PNG, size: PNG.length, mimetype: "image/png", originalname: "a.png" }, body: {}, query: {}, headers: {} });
 
 beforeEach(() => {
+  vi.spyOn(mongoose.connection, "collection").mockReturnValue({ insertOne: async () => ({ insertedId: "job" }), deleteOne: async () => {} });
   for (const m of [File, Folder]) Object.values(m).forEach((fn) => fn.mockReset?.());
   Object.values(sb).forEach((fn) => fn.mockClear());
   mongoose.startSession = async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} });

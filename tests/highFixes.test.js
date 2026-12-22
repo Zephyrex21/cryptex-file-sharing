@@ -12,6 +12,7 @@ const sb = vi.hoisted(() => ({
   move: vi.fn(async () => ({ error: null })),
   remove: vi.fn(async () => ({ error: null })),
 }));
+vi.mock("../utils/storageCleanup.js", () => ({ enqueueStorageCleanup: vi.fn(async () => "job"), finishStorageCleanup: async (_id, _bucket, path) => !(await sb.remove([path])).error, cleanupFailedUpload: vi.fn() }));
 vi.mock("../config/supabase.js", () => ({ default: { storage: { from: () => sb } } }));
 vi.mock("dns/promises", () => ({ default: { lookup: vi.fn() }, lookup: vi.fn() }));
 vi.mock("../models/File.js", () => ({

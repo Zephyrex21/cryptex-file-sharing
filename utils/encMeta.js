@@ -6,7 +6,7 @@
 // create entries no client could ever decrypt. Everything here is checked for shape
 // only — never for validity of the cryptography (the key never reaches us).
 //
-// Two ciphertext formats exist:
+// Three ciphertext formats exist (v3 uses the v2 record layout with metadata binding):
 //   v1  one AES-GCM blob (ciphertext + 16-byte tag), its own random IV in `iv`.
 //   v2  chunked: a sequence of records, each  IV(12) | AES-GCM(chunk ≤ 1 MiB) , so
 //       a large file can be encrypted/decrypted a chunk at a time instead of being
@@ -36,7 +36,7 @@ export const isValidV2Size = (size) =>
 // Returns an error message, or null when the metadata is well-formed.
 export const validateEncryptedMeta = (body, ciphertextSize) => {
   const { iv, encryptedName, encryptedNameIV, encryptedMimeType, encryptedMimeTypeIV, encVersion } = body;
-  const version = encVersion === undefined || encVersion === "1" ? 1 : encVersion === "2" ? 2 : 0;
+  const version = encVersion === undefined || encVersion === "1" ? 1 : encVersion === "2" ? 2 : encVersion === "3" ? 3 : 0;
   if (!version) return "Unsupported encryption format";
   if (!isBase64(encryptedName, MAX_ENC_NAME_B64) || !isBase64(encryptedMimeType, MAX_ENC_MIME_B64)) {
     return "Invalid encryption metadata";
@@ -50,4 +50,4 @@ export const validateEncryptedMeta = (body, ciphertextSize) => {
   }
   return null;
 };
-export const encVersionOf = (body) => (body.encVersion === "2" ? 2 : 1);
+export const encVersionOf = (body) => (body.encVersion === "3" ? 3 : body.encVersion === "2" ? 2 : 1);

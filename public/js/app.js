@@ -344,7 +344,7 @@ function doUpload(f){
   // inspect it either way — so that restriction has nothing left to protect
   // once encryption is on, and encrypted mode can accept any file type.
   if(!encrypt&&!ALLOWED.includes(f.type))return toast(`"${f.type}" not supported`,'error');
-  if((encrypt?encryptedSizeOf(f.size):f.size)>getLimit(f.type)*1024*1024)return toast(`${f.name} exceeds ${getLimit(f.type)}MB`,'error');
+  if((encrypt?encryptedSizeV3(f.size):f.size)>getLimit(f.type)*1024*1024)return toast(`${f.name} exceeds ${getLimit(f.type)}MB`,'error');
   if(!queue.length&&!busy)batchTotal=0; // starting a fresh batch
   queue.push({file:f,encrypt,vaultFolderId});batchTotal++;proc();
 }
@@ -383,14 +383,10 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
     // generate a fresh key just for this file, same as before.
     const vaultKeyStr=vaultFolderId?encKeyCache.get(vaultFolderId):null;
     const key=vaultKeyStr?await importKeyB64url(vaultKeyStr):await genAesKey();
-    // Over 1 MiB → chunked (v2): the file is read and encrypted one record at a time.
-    // Small files keep the single-blob (v1) format.
-    let cipherBlob,ivB64=null;
-    const chunked=f.size>ENC_CHUNK_BYTES;
-    if(chunked)cipherBlob=await encryptFileChunked(key,f);
-    else{const r=await encryptBuffer(key,await f.arrayBuffer());cipherBlob=new Blob([r.ciphertext],{type:'application/octet-stream'});ivB64=r.ivB64;}
-    const{cipherB64:encryptedName,ivB64:encryptedNameIV}=await encryptString(key,f.name);
-    const{cipherB64:encryptedMimeType,ivB64:encryptedMimeTypeIV}=await encryptString(key,f.type||'application/octet-stream');
+    const{cipherB64:encryptedName,ivB64:encryptedNameIV}=await encryptString(key,f.name,metadataRole('name'));
+    const{cipherB64:encryptedMimeType,ivB64:encryptedMimeTypeIV}=await encryptString(key,f.type||'application/octet-stream',metadataRole('mime'));
+    const binding=await metadataBinding({encryptedName,encryptedNameIV,encryptedMimeType,encryptedMimeTypeIV});
+    const cipherBlob=await encryptFileChunked(key,f,binding);
 
     pn.textContent=batchTotal>1?`Uploading ${f.name} · ${pos} of ${batchTotal}…`:`Uploading ${f.name}…`;
     const fd=new FormData();
@@ -398,7 +394,7 @@ async function uploadEncrypted(f,pos,ui,vaultFolderId){
     // fields in stream order, and the controller needs these already parsed
     // into req.body by the time it validates the file part.
     fd.append('encrypted','true');
-    if(chunked)fd.append('encVersion','2');else fd.append('iv',ivB64);
+    fd.append('encVersion','3');
     fd.append('encryptedName',encryptedName);
     fd.append('encryptedNameIV',encryptedNameIV);
     fd.append('encryptedMimeType',encryptedMimeType);
@@ -530,16 +526,18 @@ document.addEventListener('paste',(e)=>{
 });
 
 // ── Load ───────────────────────────────────────────────────────────────────
+let galleryRevision=0;
 async function loadFiles(){
+  const revision=++galleryRevision;
   const btn=document.getElementById('rfBtn');btn.classList.add('spin');
   try{
     const res=await fetch(API);if(!res.ok)throw new Error();
-    const data=await res.json();allFiles=data.files||[];
+    const data=await res.json();if(revision!==galleryRevision)return;allFiles=data.files||[];
     if(data.truncated)toast(`Showing the newest ${allFiles.length} files`,'info');
     renderAll();
     document.getElementById('badge').textContent=`${allFiles.length} file${allFiles.length!==1?'s':''}`;
-  }catch{toast('Cannot reach server','error');}
-  finally{btn.classList.remove('spin');}
+  }catch{if(revision===galleryRevision)toast('Cannot reach server','error');}
+  finally{if(revision===galleryRevision)btn.classList.remove('spin');}
 }
 function getDisplay(){
   // Never render private files in the gallery — they only exist in allFiles
@@ -1217,8 +1215,8 @@ async function renderUnlockedVaultModal(folder,keyStr){
     // Per-file: a single foreign/corrupt file must not make the whole vault
     // look like it has the wrong key. Only if NOTHING decrypts is the key wrong.
     try{
-      const realName=await decryptString(key,f.encryptedName,f.encryptedNameIV);
-      const realType=await decryptString(key,f.encryptedMimeType,f.encryptedMimeTypeIV);
+      const realName=await decryptFileMetadata(key,f,'name');
+      const realType=await decryptFileMetadata(key,f,'mime');
       decrypted.push({...f,_realName:realName,_realType:realType});
     }catch{unreadable++;}
   }
@@ -1309,8 +1307,8 @@ async function unlockEncryptedFile(id){
 // verification step here, no separate check is needed.
 async function renderUnlockedEncryptedModal(f,keyStr){
   const key=await importKeyB64url(keyStr);
-  const realName=await decryptString(key,f.encryptedName,f.encryptedNameIV);
-  const realType=await decryptString(key,f.encryptedMimeType,f.encryptedMimeTypeIV);
+  const realName=await decryptFileMetadata(key,f,'name');
+  const realType=await decryptFileMetadata(key,f,'mime');
   f._decKeyStr=keyStr;f._realName=realName;f._realType=realType; // stashed for download/preview below
 
   const hd=document.getElementById('tmodalHead'),bd=document.getElementById('tmodalBody'),ft=document.getElementById('tmodalFoot');
@@ -1622,7 +1620,7 @@ async function delFolderConfirm(id,name){
   openFolderDelConfirm(name,async()=>{
     try{
       const res=await fetch(withFileToken(`${FOLDERS_API}/${id}`,findKnownFolder(id)),{method:'DELETE'});
-      if(!res.ok)throw new Error();
+      if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.message||'Delete failed');}
       removeShare(id);
       allFolders=allFolders.filter(f=>f._id!==id);
       if(curFolder&&curFolder._id===id){curFolder=null;folderCtx=null;}
@@ -1631,7 +1629,7 @@ async function delFolderConfirm(id,name){
       // re-appear in the gallery (backend already set their folderId to null).
       await loadFiles();
       toast('Folder deleted','success');
-    }catch{toast('Delete failed','error');}
+    }catch(e){toast(e.message||'Delete failed','error');}
   });
 }
 // ── Remove from folder (when in folder detail view) ───────────────────────

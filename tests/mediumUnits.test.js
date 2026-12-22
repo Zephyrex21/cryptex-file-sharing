@@ -56,7 +56,7 @@ describe("validateEncryptedMeta — malformed metadata is refused, well-formed i
       expect(isValidV2Size(size)).toBe(false);
       expect(validateEncryptedMeta(meta({ iv: undefined, encVersion: "2" }), size)).toMatch(/Invalid encrypted file data/);
     }
-    for (const v of ["3", "0", "abc", "2.0"]) expect(validateEncryptedMeta(meta({ encVersion: v }), 100)).toMatch(/Unsupported/);
+    for (const v of ["4", "0", "abc", "2.0"]) expect(validateEncryptedMeta(meta({ encVersion: v }), 100)).toMatch(/Unsupported/);
   });
   it("encVersionOf defaults to 1", () => {
     expect(encVersionOf({})).toBe(1); expect(encVersionOf({ encVersion: "1" })).toBe(1); expect(encVersionOf({ encVersion: "2" })).toBe(2);
@@ -194,9 +194,9 @@ describe("indexes back the hot queries", () => {
   it("Folder: 'all private folders' no longer scans the collection", () => {
     expect(has(Folder, { visibility: 1, createdAt: -1 })).toBe(true);
   });
-  it("File.encVersion defaults to 1 and only allows 1 or 2", () => {
+  it("File.encVersion defaults to 1 and only supports versions 1–3", () => {
     expect(new File({ originalName: "x" }).encVersion).toBe(1);
-    expect(new File({ originalName: "x", encVersion: 3 }).validateSync()?.errors?.encVersion).toBeDefined();
+    expect(new File({ originalName: "x", encVersion: 4 }).validateSync()?.errors?.encVersion).toBeDefined();
     expect(new File({ originalName: "x", encVersion: 2 }).validateSync()?.errors?.encVersion).toBeUndefined();
   });
 });
