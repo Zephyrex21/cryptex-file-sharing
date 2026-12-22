@@ -106,3 +106,9 @@ Edit the `public/js/vault-*.js` modules rather than the generated `app.js`. Run 
 - Run `node scripts/check-production.mjs` for a bounded read-only smoke test of deployed security headers, status endpoints and unauthenticated moderation denial. The production quality workflow also executes it. This is not an independent penetration test.
 - To confirm the actual bucket configuration, unlock `/admin` and review **Operational health → Storage privacy** (must be Private) and **Signed reads** (must be Enabled). No storage setting is automatically altered.
 - Render's idle suspension and instance limits are hosting-level constraints. A non-sleeping instance or migration requires the actual service owner's decision; no synthetic keep-alive traffic or paid upgrade is configured by this release.
+
+## Gallery and upload capacity
+
+- The Vault uses `GET /api/files?cursor=start&limit=100`, then the returned `nextCursor` until null. Each page is at most 100 records. The aggregation uses the ObjectId keyset, excludes private parents in MongoDB, and has a five-second database time limit. Legacy unpaged/offset requests remain supported. Gallery filtering/sorting applies to loaded pages.
+- `MAX_CONCURRENT_UPLOADS` (default 4) and `MAX_INFLIGHT_UPLOAD_MB` (default 104 MiB) bound admitted multipart requests per process. Allow at least 51 MiB for max-size uploads. This is a declared-byte budget, not an RSS measurement; parsing and storage SDK overhead still require headroom. Storage operations retain their admission reservation after client disconnect until completion.
+- Hosting CPU/RAM, MongoDB/Supabase capacity and the configured shared storage quota remain independent ceilings. Benchmark with representative data and traffic before increasing limits or adding instances.

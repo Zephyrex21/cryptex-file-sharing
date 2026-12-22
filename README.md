@@ -167,7 +167,7 @@ storage, enabling moderation or validating a rollout.
 - A browser-delivered app trusts the JavaScript served by the deployment; the operator has no escrowed decryption key.
 - Encryption does not conceal upload size, time or all metadata, and cannot prevent a recipient from retaining a copy.
 - A lost encryption link cannot be recovered through the service. Bookmarks and old plaintext are not encrypted.
-- The storage quota is serialized per application instance, not a distributed transactional reservation.
+- The default shared storage quota uses MongoDB transactions; local fallback is single-instance only. Upload memory admission remains per process.
 - Object removal can fail after metadata deletion; review operator logs and reconcile storage.
 - Real production storage, multi-instance behavior and external monitoring require separate integration verification.
 
@@ -192,3 +192,7 @@ The Vault is authored as seven feature modules, with a reproducible single-file 
 ### Quality and accessibility
 
 CI includes cross-browser smoke and responsive axe accessibility checks (Chromium, Firefox and WebKit), screenshot artifacts, and a near-limit encrypted-file stress test. The production repository also has a read-only Lighthouse workflow. See [Operations](docs/OPERATIONS.md) for commands, interpretation and limits.
+
+### Scalability controls
+
+The Vault fetches file metadata in cursor pages of up to 100 items, excluding private files and private-folder contents in MongoDB. Load older files to extend the locally searchable inventory. Legacy pagination remains supported. Uploads share a configurable per-process declared-body budget (104 MiB by default) and a simultaneous-request cap; overload returns HTTP 503 with Retry-After. See [operations](docs/OPERATIONS.md) for deployment limits.

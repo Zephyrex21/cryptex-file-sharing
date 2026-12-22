@@ -153,7 +153,14 @@ const handleUpload = (req, res, next) =>
 
 // ── File routes ────────────────────────────────────────────────────────────
 
-router.post("/upload",            uploadLimiter, uploadGuard, handleUpload, uploadFile);
+const guardedUpload = async (req, res) => {
+  if (res.destroyed) return;
+  const release = uploadGuard.hold(req);
+  try { await uploadFile(req, res); }
+  finally { release(); }
+};
+
+router.post("/upload",            uploadLimiter, uploadGuard, handleUpload, guardedUpload);
 router.post("/link",              linkLimiter, createLink);
 router.post("/batch-zip",         zipLimiter, downloadFilesZip);
 router.get("/",                   getAllFiles);

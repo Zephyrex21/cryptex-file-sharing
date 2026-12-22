@@ -1,16 +1,36 @@
 // ── Load ───────────────────────────────────────────────────────────────────
-let galleryRevision=0;
+let galleryRevision=0,nextGalleryCursor=null,galleryLoading=false;
+const galleryUrl=cursor=>API+'?cursor='+encodeURIComponent(cursor)+'&limit=100';
+function updateGalleryPaging(){
+  const button=document.getElementById('olderFiles');
+  if(button){button.hidden=!nextGalleryCursor;button.disabled=galleryLoading;button.textContent=galleryLoading?'Loading…':'Load older files';}
+  document.getElementById('badge').textContent=`${allFiles.length} file${allFiles.length!==1?'s':''}${nextGalleryCursor?' loaded':''}`;
+}
+async function loadOlderFiles(){
+  if(!nextGalleryCursor||galleryLoading)return;
+  const revision=galleryRevision,cursor=nextGalleryCursor;
+  galleryLoading=true;updateGalleryPaging();
+  try{
+    const res=await fetch(galleryUrl(cursor));if(!res.ok)throw new Error();
+    const data=await res.json();if(revision!==galleryRevision)return;
+    const seen=new Set(allFiles.map(f=>f._id));
+    for(const file of data.files||[])if(!seen.has(file._id)){seen.add(file._id);allFiles.push(file);}
+    nextGalleryCursor=data.nextCursor||null;
+    renderAll();
+  }catch{if(revision===galleryRevision)toast('Could not load older files — try again','error');}
+  finally{if(revision===galleryRevision){galleryLoading=false;updateGalleryPaging();}}
+}
 async function loadFiles(){
-  const revision=++galleryRevision;
+  const revision=++galleryRevision;galleryLoading=true;updateGalleryPaging();
   const btn=document.getElementById('rfBtn'),gallery=document.getElementById('fc');btn.classList.add('spin');gallery.setAttribute('aria-busy','true');
   try{
-    const res=await fetch(API);if(!res.ok)throw new Error();
-    const data=await res.json();if(revision!==galleryRevision)return;allFiles=data.files||[];
+    const res=await fetch(galleryUrl("start"));if(!res.ok)throw new Error();
+    const data=await res.json();if(revision!==galleryRevision)return;allFiles=data.files||[];nextGalleryCursor=data.nextCursor||null;galleryLimit=GALLERY_BATCH;
     if(data.truncated)toast(`Showing the newest ${allFiles.length} files`,'info');
     renderAll();
-    document.getElementById('badge').textContent=`${allFiles.length} file${allFiles.length!==1?'s':''}`;
+    updateGalleryPaging();
   }catch{if(revision===galleryRevision){toast('Cannot reach server','error');if(gallery.querySelector('.sk-card')){gallery.innerHTML='<div class="empty"><h3>Could not load your Vault</h3><p>Check your connection and try again.</p><button class="show-more-btn" data-cv-click="loadFiles()">Retry</button></div>';}}}
-  finally{if(revision===galleryRevision){btn.classList.remove('spin');gallery.setAttribute('aria-busy','false');}}
+  finally{if(revision===galleryRevision){galleryLoading=false;updateGalleryPaging();btn.classList.remove('spin');gallery.setAttribute('aria-busy','false');}}
 }
 const galleryCollator = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 function getDisplay(){
@@ -48,6 +68,7 @@ function renderAll(){
   for(const id of selectedIds)if(!matching.has(id))selectedIds.delete(id);
   updateSelBar();
   document.getElementById('reslbl').textContent=(searchQ||curF!=='all')?`${files.length} result${files.length!==1?'s':''}`:`${files.length} item${files.length!==1?'s':''}`;
+  if(nextGalleryCursor)document.getElementById('reslbl').textContent+=' · loaded files only';
   const sig=JSON.stringify([searchQ,curF,curS,curV]);
   if(sig!==gallerySig){gallerySig=sig;galleryLimit=GALLERY_BATCH;}
   if(!files.length){

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import { galleryPipeline } from "../utils/galleryFeed.js";
 import { reserveSharedStorage } from "../utils/sharedQuota.js";
 const uri = process.env.MONGO_TEST_URI;
 if (!uri || !/^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=[a-zA-Z0-9_-]+$/.test(uri)) {
@@ -34,6 +35,24 @@ try {
   assert.equal((await reserveSharedStorage(101,A,1000)).ok,false,"committed bytes count toward the cap");
   assert.equal(await one.collection("storage_cleanup").countDocuments({}),0);
   console.log("Real MongoDB replica-set integration: concurrent admission, durable journals, failed and committed reservations passed.");
+  const gallery = one.collection("gallery_files"), folders = one.collection("folders");
+  const parent = new mongoose.Types.ObjectId();
+  await folders.insertOne({_id:parent, visibility:"private"});
+  const publicRows = Array.from({length:205},()=>({_id:new mongoose.Types.ObjectId(), visibility:"public", manageKeyHash:"canary"}));
+  await gallery.insertMany([...publicRows,
+    {_id:new mongoose.Types.ObjectId(),visibility:"private"},
+    {_id:new mongoose.Types.ObjectId(),visibility:"public",folderId:parent},
+  ]);
+  const first = await gallery.aggregate(galleryPipeline("start",100),{maxTimeMS:5000}).toArray();
+  assert.equal(first.length,101);
+  await gallery.insertOne({_id:new mongoose.Types.ObjectId(),visibility:"public"});
+  const second = await gallery.aggregate(galleryPipeline(String(first[99]._id),100)).toArray();
+  const third = await gallery.aggregate(galleryPipeline(String(second[99]._id),100)).toArray();
+  const seen = [...first.slice(0,100), ...second.slice(0,100), ...third];
+  assert.equal(seen.length,205);
+  assert.deepEqual(seen.map(x=>String(x._id)).sort(),publicRows.map(x=>String(x._id)).sort());
+  assert(seen.every(x=>!x.manageKeyHash&&!x.privateParent));
+  console.log("Real MongoDB gallery: bounded pages, private-folder exclusion, no duplication after concurrent insertion.");
 } finally {
   await one.dropDatabase(); // generated isolated test DB only, never a configured application database
   await two?.close();

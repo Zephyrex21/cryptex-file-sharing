@@ -113,7 +113,7 @@ try {
   const bulk=Array.from({length:1000},(_,i)=>({_id:(i+100).toString(16).padStart(24,"0"),
     originalName:`Sample ${i}.txt`,fileType:"text/plain",fileSize:i+10,visibility:"public",
     createdAt:new Date(1700000000000+i*1000).toISOString()}));
-  await page.route("**/api/files",route=>route.fulfill({json:{files:bulk}}));
+  await page.route(/\/api\/files(?:\?.*)?$/,route=>route.fulfill({json:{files:bulk}}));
   await page.setViewportSize({width:390,height:844});
   const started=Date.now();
   await page.goto(base+"/app");
@@ -129,6 +129,17 @@ try {
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   assert.equal(await page.locator("#sortBtn").getAttribute("aria-expanded"),"false");
+  await page.unroute(/\/api\/files(?:\?.*)?$/);
+  await page.route(/\/api\/files(?:\?.*)?$/,route=>{
+    const cursor=new URL(route.request().url()).searchParams.get("cursor");
+    return route.fulfill({json:cursor==="start"?{files:bulk.slice(100,200),nextCursor:"previous"}:{files:bulk.slice(0,100),nextCursor:null}});
+  });
+  await page.goto(base+"/app");
+  await page.locator("#olderFiles").waitFor({state:"visible"});
+  assert.match(await page.locator("#badge").textContent(),/100 files loaded/);
+  await page.locator("#olderFiles").click();
+  await page.locator("#olderFiles").waitFor({state:"hidden"});
+  assert.match(await page.locator("#badge").textContent(),/200 files/);
   console.log(JSON.stringify({galleryItems:1000,initialCards:60,localNavigationAndFirstBatchMs:firstPaintMs}));
   assert.deepEqual(errors,[]);
   console.log("Real Chromium: navigation, CSP, modal actions, mandatory E2EE, ciphertext request, multi-file link acknowledgement and moderation console passed.");

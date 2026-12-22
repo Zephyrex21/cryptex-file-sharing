@@ -3,11 +3,28 @@ import Folder from "../models/Folder.js";
 import { serverError } from "../utils/httpError.js";
 import { toClientFile } from "../utils/clientView.js";
 import { canReadFile } from "../middleware/auth.js";
+import { galleryPipeline, validGalleryCursor } from "../utils/galleryFeed.js";
 import { loadParentFolder } from "../utils/fileParent.js";
 // ── GET ALL ────────────────────────────────────────────
 const GALLERY_MAX_ITEMS = Math.max(1, Number(process.env.GALLERY_MAX_ITEMS) || 1000);
 export const getAllFiles = async (req, res) => {
   try {
+    if (req.query.cursor !== undefined) {
+      const { cursor } = req.query;
+      const rawLimit = req.query.limit ?? "100";
+      const limit = Number(rawLimit);
+      if (!validGalleryCursor(cursor) || typeof rawLimit !== "string" ||
+          !/^\d+$/.test(rawLimit) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        return res.status(400).json({ message: "Invalid gallery cursor or limit (1–100)" });
+      }
+      const rows = await File.aggregate(galleryPipeline(cursor, limit)).option({ maxTimeMS: 5000 });
+      const hasMore = rows.length > limit;
+      const files = rows.slice(0, limit);
+      return res.status(200).json({
+        count: files.length, files: files.map(f => toClientFile(f)),
+        hasMore, nextCursor: hasMore ? String(files.at(-1)._id) : null,
+      });
+    }
     // Find IDs of all private folders so we can hide their files from the gallery.
     const privateFolderIds = await Folder.find({ visibility: 'private' }, '_id').lean();
     const privateFolderIdArr = privateFolderIds.map(f => f._id);
